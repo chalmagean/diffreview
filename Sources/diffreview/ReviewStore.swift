@@ -169,6 +169,8 @@ final class ReviewStore {
     @ObservationIgnored let draftStore: DraftStore
     /// "Ask Claude" chats, shown in the sidebar on the right.
     @ObservationIgnored let chats: ChatStore
+    /// The file opened beside the diff.
+    @ObservationIgnored let viewer: FileViewer
     /// Reads a file's new version, for showing it whole; nil when that isn't possible.
     @ObservationIgnored private let loadNewContent: ((FileDiff) throws -> String)?
     @ObservationIgnored var onSubmit: ((String) -> Void)?
@@ -197,13 +199,15 @@ final class ReviewStore {
     }
 
     init(files display: [DisplayFile], title: String, repoName: String, context: String?,
-         draftStore: DraftStore, chats: ChatStore, loadNewContent: ((FileDiff) throws -> String)? = nil) {
+         draftStore: DraftStore, chats: ChatStore, viewer: FileViewer,
+         loadNewContent: ((FileDiff) throws -> String)? = nil) {
         self.files = display
         self.title = title
         self.repoName = repoName
         self.context = context
         self.draftStore = draftStore
         self.chats = chats
+        self.viewer = viewer
         self.loadNewContent = loadNewContent
         self.draft = draftStore.load() ?? ReviewDraft()
         self.filesByPath = Dictionary(display.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })

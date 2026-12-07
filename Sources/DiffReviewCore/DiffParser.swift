@@ -15,7 +15,7 @@ public enum DiffParser {
     }
 
     /// Splits on "\n" only (Swift treats "\r\n" as one Character, so `split(separator: "\n")` would not).
-    static func splitLines(_ text: String) -> [String] {
+    public static func splitLines(_ text: String) -> [String] {
         var lines = text.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
             .map { String(decoding: $0, as: UTF8.self) }
         if lines.last == "" { lines.removeLast() }

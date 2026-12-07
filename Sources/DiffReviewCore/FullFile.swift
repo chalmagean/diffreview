@@ -43,12 +43,6 @@ extension Git {
     /// Throws when there's no new version (a deleted file) or it can't be read.
     public func newContent(of file: FileDiff, range: CommitRange?) throws -> String {
         guard let path = file.newPath else { throw GitError(message: "\(file.path) was deleted") }
-        guard let range else {
-            guard let data = FileManager.default.contents(atPath: root.appendingPathComponent(path).path) else {
-                throw GitError(message: "Could not read \(path)")
-            }
-            return String(decoding: data, as: UTF8.self)
-        }
-        return try git(["cat-file", "blob", "\(range.to):\(path)"])
+        return try content(atPath: path, range: range)
     }
 }

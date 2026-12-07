@@ -123,7 +123,7 @@ final class CodeLineNSView: NSView {
         needsDisplay = true
     }
 
-    private static func attributed(_ text: String, tokens: [SyntaxToken], font: NSFont) -> NSAttributedString {
+    static func attributed(_ text: String, tokens: [SyntaxToken], font: NSFont) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.tabStops = []
         paragraph.defaultTabInterval = 4 * (" " as NSString).size(withAttributes: [.font: font]).width

@@ -73,9 +73,14 @@ MainActor.assumeIsolated {
         let loaded = loading.wait()
         let chats = ChatStore(directory: loaded.git.root, gitDir: loaded.git.gitDir, reviewing: title,
                               sessionArgument: arguments.session)
+        let viewer = FileViewer(changed: loaded.files.map(\.path),
+                                list: { [git = loaded.git, range = loaded.range] in try git.filePaths(range: range) },
+                                load: { [git = loaded.git, range = loaded.range] path in
+                                    try git.content(atPath: path, range: range)
+                                })
         return ReviewStore(files: loaded.files, title: title, repoName: loaded.git.root.lastPathComponent,
                            context: loaded.context, draftStore: DraftStore(gitDir: loaded.git.gitDir),
-                           chats: chats,
+                           chats: chats, viewer: viewer,
                            loadNewContent: { [git = loaded.git, range = loaded.range] file in
                                try git.newContent(of: file, range: range)
                            })

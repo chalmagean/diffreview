@@ -75,6 +75,17 @@ To review everything after commit `abc123`, use `abc123..HEAD` (or `abc123..`).
 - Code is syntax highlighted in GitHub's colours, for the common languages (by file extension).
 - **Settings…** (⌘,) picks the code font (any installed monospaced family, or the system SF Mono) and its size. Its **Chat** tab sets how chats read: typeface, size, line height and a color theme (Standard, Paper, Night, High contrast), with a live preview. Choices are remembered.
 
+### Opening other files
+
+**⌘P** finds any file in the repository and opens it beside the diff, for reading an
+implementation next to its test. It searches like VS Code's Quick Open: type some of the
+letters in order, words in any order, or part of the folders (`models/user`), and add `:42` to
+go to a line. ↑↓ pick, ↩ opens, Esc closes. With nothing typed, recently opened files come
+first, so ⌘P ↩ switches back to the previous one. **⌘W** closes the file.
+
+Files are shown in the version under review, like whole files in the diff: the working tree for
+uncommitted changes, otherwise as committed. They're for reading; comments go on the diff.
+
 ### Asking Claude
 
 To ask about code instead of commenting on it, type your question in the comment box and click

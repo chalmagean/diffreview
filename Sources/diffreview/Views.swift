@@ -50,13 +50,28 @@ struct RootView: View {
                 DiffView(store: store)
             }
             .frame(minWidth: 480)
+            if let file = store.viewer.file {
+                FileViewerPane(viewer: store.viewer, file: file)
+                    .frame(minWidth: 280, idealWidth: 560)
+            }
             if store.chats.isOpen && store.chats.isAvailable {
                 ChatSidebar(chats: store.chats, onReveal: { store.reveal($0) },
                             onAskAboutReview: { store.askAboutReview($0) })
                     .frame(minWidth: 300, idealWidth: 400, maxWidth: 700)
             }
         }
-        .frame(minWidth: 700, minHeight: 400)
+        .frame(minWidth: minWidth, minHeight: 400)
+        .overlay {
+            if store.viewer.isFinding { FileFinderOverlay(viewer: store.viewer) }
+        }
+    }
+
+    /// Room for every pane that's open: a narrower window grows rather than cutting them off.
+    private var minWidth: CGFloat {
+        var width: CGFloat = 700
+        if store.viewer.file != nil { width += 280 }
+        if store.chats.isOpen && store.chats.isAvailable { width += 300 }
+        return width
     }
 }
 
@@ -76,6 +91,14 @@ struct TopBar: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            Button {
+                store.viewer.find()
+            } label: {
+                Image(systemName: "doc.text.magnifyingglass")
+            }
+            .help("Open any file beside the diff (⌘P)")
+            .accessibilityLabel("Open file")
+            .keyboardShortcut("p", modifiers: .command)
             if store.chats.isAvailable {
                 let count = store.chats.chats.count
                 Button {
@@ -253,7 +276,11 @@ struct FileHeader: View {
             if let o = file.diff.oldMode, let n = file.diff.newMode, o != n { Tag(text: "\(o) → \(n)") }
             DiffCounts(additions: file.diff.additions, deletions: file.diff.deletions)
             Spacer()
-            ViewModeSwitch(store: store, fileID: file.id)
+            // Over a space of its own size, rather than in the row: laid out next to the
+            // selectable path, the segmented control makes SwiftUI log "AttributeGraph: cycle
+            // detected" for every header.
+            Color.clear.frame(width: 50, height: 18)
+                .overlay { ViewModeSwitch(store: store, fileID: file.id) }
             Button {
                 store.openFileComposer(fileID: file.id)
             } label: {
