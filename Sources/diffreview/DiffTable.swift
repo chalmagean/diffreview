@@ -114,6 +114,7 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private var layout: DiffTableLayout
     private var collapsed: Set<Int>
+    private var folded: [ReviewStore.FoldKey: Set<Int>]
     /// Nothing is shown until the table has its real width: at width 0 every line would wrap
     /// and be laid out character by character.
     private var ready = false
@@ -135,7 +136,9 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         files = shown
         showingFullFile = store.showingFullFile
         collapsed = store.collapsed
-        layout = DiffTableLayout(rowCounts: shown.map(\.rows.count), collapsed: store.collapsed)
+        folded = store.folded
+        layout = DiffTableLayout(rowCounts: shown.map(\.rows.count), collapsed: store.collapsed,
+                                 hidden: store.hiddenRows())
         metrics = Metrics.measure(store)
         super.init()
 
@@ -378,6 +381,7 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private func observeContent() {
         withObservationTracking {
             _ = store.collapsed
+            _ = store.folded
             _ = store.showingFullFile
             _ = store.lineComments
             _ = store.fileComments
@@ -415,7 +419,11 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
         if store.collapsed != collapsed || fontChanged {
             collapsed = store.collapsed
+            folded = store.folded
             reloadKeepingPosition()
+        } else if store.folded != folded {
+            folded = store.folded
+            applyFolds(heightsChanged: changed)
         } else if !changed.isEmpty {
             noteHeightChanged(IndexSet(changed.compactMap { layout.index(of: $0) }))
         }
@@ -438,7 +446,8 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         rich = richContent()
         heights = [:]
         lineSpaceWidth = -1
-        layout = DiffTableLayout(rowCounts: files.map(\.rows.count), collapsed: collapsed)
+        folded = store.folded
+        layout = DiffTableLayout(rowCounts: files.map(\.rows.count), collapsed: collapsed, hidden: store.hiddenRows())
         guard ready else { return }
         tableView.reloadData()
 
@@ -452,14 +461,31 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         restore(anchor)
     }
 
-    /// Rebuilds the rows after files fold or unfold or the font changes, keeping the row at the
-    /// top in place (or, if it folded away, its file's header).
+    /// Rebuilds the rows after files or code fold or unfold or the font changes, keeping the
+    /// row at the top in place (or, if it folded away, its file's header).
     private func reloadKeepingPosition() {
         let anchor = topAnchor()
-        layout = DiffTableLayout(rowCounts: files.map(\.rows.count), collapsed: collapsed)
+        layout = DiffTableLayout(rowCounts: files.map(\.rows.count), collapsed: collapsed, hidden: store.hiddenRows())
         guard ready else { return }
         tableView.reloadData()
         restore(anchor)
+    }
+
+    /// Code folded or unfolded: removes and inserts just those rows. A reload would build
+    /// every visible cell again and ask for every row's height, which is slow on a big diff;
+    /// the rows that stay keep their cells and heights.
+    private func applyFolds(heightsChanged: Set<DiffTableRow>) {
+        let old = layout
+        layout = DiffTableLayout(rowCounts: files.map(\.rows.count), collapsed: collapsed, hidden: store.hiddenRows())
+        guard ready else { return }
+        let changes = layout.changes(from: old)
+        tableView.beginUpdates()
+        tableView.removeRows(at: changes.removed, withAnimation: [])
+        tableView.insertRows(at: changes.inserted, withAnimation: [])
+        tableView.endUpdates()
+        if !heightsChanged.isEmpty {
+            noteHeightChanged(IndexSet(heightsChanged.compactMap { layout.index(of: $0) }))
+        }
     }
 
     private typealias Anchor = (entry: DiffTableRow, offset: CGFloat)

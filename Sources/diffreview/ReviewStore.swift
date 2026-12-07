@@ -35,6 +35,10 @@ struct DisplayFile: Identifiable {
     let columns: [Int32]
     /// Index into `lines` of the line each anchor names.
     let lineOfAnchor: [LineAnchor: Int]
+    /// Where the code folds, as indices into `lines`.
+    let foldRegions: [FoldRegion]
+    /// Index into `foldRegions` of the region each line starts.
+    let foldRegionStarting: [Int: Int]
 
     var path: String { diff.path }
 
@@ -87,6 +91,32 @@ struct DisplayFile: Identifiable {
         columns = lines.map { CodeColumns.width(of: codeText($0.text)).map(Int32.init) ?? -1 }
         lineOfAnchor = Dictionary(lines.enumerated().compactMap { i, line in line.anchor.map { ($0, i) } },
                                   uniquingKeysWith: { first, _ in first })
+        foldRegions = Self.foldRegions(lines: lines, rows: rows)
+        foldRegionStarting = Dictionary(foldRegions.enumerated().map { ($1.start, $0) },
+                                        uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Where the code folds. In a diff, within each hunk: lines either side of a gap between
+    /// hunks aren't one block.
+    private static func foldRegions(lines: [DiffLine], rows: [DisplayRow]) -> [FoldRegion] {
+        var regions: [FoldRegion] = []
+        var hunk: [Int] = []
+        func addHunk() {
+            guard let first = hunk.first else { return }
+            for region in Folding.regions(lines: hunk.map { lines[$0].text }) {
+                regions.append(FoldRegion(start: first + region.start, end: first + region.end,
+                                          isDefinition: region.isDefinition))
+            }
+            hunk = []
+        }
+        for row in rows {
+            switch row.kind {
+            case .hunkHeader: addHunk()
+            case .line(let index): hunk.append(index)
+            }
+        }
+        addHunk()
+        return regions
     }
 }
 
@@ -141,6 +171,9 @@ final class ReviewStore {
     private(set) var fullFiles: [Int: DisplayFile] = [:]
     /// Why a file's whole version couldn't be shown, by file id.
     private(set) var fullFileErrors: [Int: String] = [:]
+    /// The folded code: the lines starting each folded region, by file and view (a line
+    /// index names other lines in a file's diff and in its whole version).
+    private(set) var folded: [FoldKey: Set<Int>] = [:]
     var selection: LineSelection?
     /// The lines a file mention in a chat pointed at, highlighted until a line is clicked.
     private(set) var mentionSelection: LineSelection?
@@ -494,6 +527,96 @@ final class ReviewStore {
         draft.comments.removeAll { stale.contains($0.id) }
     }
 
+    // MARK: - Folding
+
+    struct FoldKey: Hashable {
+        var file: Int
+        var fullFile: Bool
+    }
+
+    private func foldKey(_ id: Int) -> FoldKey {
+        FoldKey(file: id, fullFile: showingFullFile.contains(id))
+    }
+
+    /// Whether the code under `line` is folded.
+    func isFolded(fileID: Int, line: Int) -> Bool {
+        folded[foldKey(fileID)]?.contains(line) == true
+    }
+
+    /// Whether `line` starts code that can fold.
+    func canFold(fileID: Int, line: Int) -> Bool {
+        shown(fileID).foldRegionStarting[line] != nil
+    }
+
+    func toggleFold(fileID: Int, line: Int) {
+        guard canFold(fileID: fileID, line: line) else { return }
+        let key = foldKey(fileID)
+        if folded[key]?.contains(line) == true {
+            folded[key]?.remove(line)
+        } else {
+            folded[key, default: []].insert(line)
+        }
+    }
+
+    /// Whether a file has methods to fold.
+    func hasMethods(_ id: Int) -> Bool {
+        shown(id).foldRegions.contains(where: \.isDefinition)
+    }
+
+    /// Whether any of a file's code is folded.
+    func hasFoldedCode(_ id: Int) -> Bool {
+        folded[foldKey(id)]?.isEmpty == false
+    }
+
+    /// Folds every method of a file, or unfolds everything in it.
+    func setMethodsFolded(_ id: Int, _ value: Bool) {
+        let starts = value ? Set(shown(id).foldRegions.filter(\.isDefinition).map(\.start)) : []
+        folded[foldKey(id)] = starts.isEmpty ? nil : starts
+    }
+
+    /// Folds every method of every file, or unfolds all code.
+    func setAllMethodsFolded(_ value: Bool) {
+        var all: [FoldKey: Set<Int>] = [:]
+        if value {
+            for file in files {
+                let starts = Set(shown(file.id).foldRegions.filter(\.isDefinition).map(\.start))
+                if !starts.isEmpty { all[foldKey(file.id)] = starts }
+            }
+        }
+        folded = all
+    }
+
+    /// Whether any code is folded, in any file.
+    var hasAnyFoldedCode: Bool {
+        files.contains { hasFoldedCode($0.id) }
+    }
+
+    /// Each file's rows folded away, as shown now.
+    func hiddenRows() -> [Int: Set<Int>] {
+        var hidden: [Int: Set<Int>] = [:]
+        for (key, starts) in folded where !starts.isEmpty && key.fullFile == showingFullFile.contains(key.file) {
+            let file = shown(key.file)
+            var rows = Set<Int>()
+            for start in starts {
+                guard let region = file.foldRegionStarting[start] else { continue }
+                for line in file.foldRegions[region].hidden { rows.insert(file.rowOfLine[line]) }
+            }
+            hidden[key.file] = rows
+        }
+        return hidden
+    }
+
+    /// Unfolds the code hiding some lines, to show them.
+    private func unfold(fileID: Int, lines: ClosedRange<Int>) {
+        let key = foldKey(fileID)
+        guard let starts = folded[key] else { return }
+        let file = shown(fileID)
+        folded[key] = starts.filter { start in
+            guard let region = file.foldRegionStarting[start] else { return false }
+            return !file.foldRegions[region].hidden.overlaps(lines)
+        }
+    }
+
     // MARK: - Files
 
     func toggleCollapsed(_ id: Int) {
@@ -538,6 +661,7 @@ final class ReviewStore {
             return
         }
         mentionSelection = LineSelection(fileID: file.id, anchor: rows.lowerBound, head: rows.upperBound)
+        unfold(fileID: file.id, lines: rows)
         scrollRequest = ScrollRequest(fileID: file.id, lineIndex: rows.lowerBound)
     }
 
@@ -559,6 +683,10 @@ final class ReviewStore {
         collapsed.remove(file.id)
         visibleFileID = file.id
         let line = context.startAnchor.flatMap { shown(file.id).lineOfAnchor[$0] }
+        if let line {
+            let end = context.endAnchor.flatMap { shown(file.id).lineOfAnchor[$0] } ?? line
+            unfold(fileID: file.id, lines: line...max(line, end))
+        }
         scrollRequest = ScrollRequest(fileID: file.id, lineIndex: line)
     }
 

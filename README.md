@@ -73,6 +73,7 @@ To review everything after commit `abc123`, use `abc123..HEAD` (or `abc123..`).
 - Files can be collapsed. Deleted files and files with more than 1,500 changed lines start collapsed.
 - The switch in each file header shows the **whole file** instead of its diff, and back. It's the new version: the working tree for uncommitted changes, the file as committed for a commit, range or `--base`. Lines the diff added are marked in the gutter. Comments work the same way in both views, and a comment on a line that only one view shows is listed with the file's comments in the other.
 - Code is syntax highlighted in GitHub's colours, for the common languages (by file extension).
+- Code folds like in VS Code: hover a line and click the chevron at the end of the gutter to fold the more indented lines under it (a method's body, an `if`). The closing `end` or `}` stays visible. A folded line shows how many lines it hides; click that or the chevron to unfold. In a diff, folds stay within a hunk. The fold button in a file's header folds all its methods (or unfolds everything), and the one in the top bar (⌥⌘[) does it for every file. Jumping to lines from a chat unfolds them.
 - **Settings…** (⌘,) picks the code font (any installed monospaced family, or the system SF Mono) and its size. Its **Chat** tab sets how chats read: typeface, size, line height and a color theme (Standard, Paper, Night, High contrast), with a live preview. Choices are remembered.
 
 ### Opening other files

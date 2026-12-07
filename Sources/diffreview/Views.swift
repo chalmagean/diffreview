@@ -100,6 +100,14 @@ struct TopBar: View {
                 .help(store.chats.isOpen ? "Hide the chats (⌥⌘C)" : "Show the chats, to ask Claude about the diff (⌥⌘C)")
                 .keyboardShortcut("c", modifiers: [.command, .option])
             }
+            Button {
+                store.setAllMethodsFolded(!store.hasAnyFoldedCode)
+            } label: {
+                Image(systemName: store.hasAnyFoldedCode ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+            }
+            .help(store.hasAnyFoldedCode ? "Unfold all code (⌥⌘[)" : "Fold all methods in every file (⌥⌘[)")
+            .accessibilityLabel(store.hasAnyFoldedCode ? "Unfold all code" : "Fold all methods")
+            .keyboardShortcut("[", modifiers: [.command, .option])
             Button("Expand all") { store.setAllCollapsed(false) }
             Button("Collapse all") { store.setAllCollapsed(true) }
             Button {
@@ -278,6 +286,7 @@ struct FileHeader: View {
             // Over a space of its own size, rather than in the row: laid out next to the
             // selectable path, the segmented control makes SwiftUI log "AttributeGraph: cycle
             // detected" for every header.
+            FoldMethodsButton(store: store, fileID: file.id)
             Color.clear.frame(width: 50, height: 18)
                 .overlay { ViewModeSwitch(store: store, fileID: file.id) }
             Button {
@@ -301,6 +310,26 @@ struct FileHeader: View {
     private func openInEditor() {
         guard let path = file.diff.newPath else { return }
         store.repository.openInEditor(path, line: file.diff.firstChangedLine)
+    }
+}
+
+/// Folds every method of a file, or unfolds all its code when some is folded.
+struct FoldMethodsButton: View {
+    @Bindable var store: ReviewStore
+    let fileID: Int
+
+    var body: some View {
+        let unfolds = store.hasFoldedCode(fileID)
+        let enabled = unfolds || store.hasMethods(fileID)
+        Button {
+            store.setMethodsFolded(fileID, !unfolds)
+        } label: {
+            Image(systemName: unfolds ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+        }
+        .controlSize(.small)
+        .disabled(!enabled)
+        .help(unfolds ? "Unfold all" : enabled ? "Fold all methods" : "No methods to fold")
+        .accessibilityLabel(unfolds ? "Unfold all" : "Fold all methods")
     }
 }
 
@@ -394,8 +423,11 @@ struct Notice: View {
 }
 
 @MainActor func gutterWidth(_ digits: Int) -> CGFloat { CGFloat(digits) * CodeFontSettings.shared.digitWidth + 14 }
-/// Both line-number columns, each with its trailing padding.
-@MainActor func gutterTotalWidth(_ digits: Int) -> CGFloat { (gutterWidth(digits) + 4) * 2 }
+/// Both line-number columns, each with its trailing padding, and the fold column.
+@MainActor func gutterTotalWidth(_ digits: Int) -> CGFloat { (gutterWidth(digits) + 4) * 2 + foldColumnWidth }
+/// Room for the chevron that folds code, at the end of the gutter.
+/// Wide enough that the chevron, centred, stays clear of the "+" a hovered line shows next to it.
+let foldColumnWidth: CGFloat = 18
 let markerWidth: CGFloat = 16
 let rowPadding: CGFloat = 2
 
@@ -431,6 +463,8 @@ struct LineBlock: View {
             LineRow(line: line, digits: file.gutterDigits,
                     selected: store.isSelected(fileID: file.id, lineIndex: index),
                     inFullFile: file.isFullFile,
+                    fold: foldMark,
+                    onFold: { store.toggleFold(fileID: file.id, line: index) },
                     onClick: { extend in store.click(fileID: file.id, lineIndex: index, extend: extend) }) {
                 CodeLineView(
                     code: codeText(line.text),
@@ -470,6 +504,13 @@ struct LineBlock: View {
         return { [store] in store.askAboutSelection() }
     }
 
+    /// Lines that can't fold don't read the folds, so folding doesn't draw them again.
+    private var foldMark: FoldMark {
+        guard let region = file.foldRegionStarting[index] else { return .none }
+        guard store.isFolded(fileID: file.id, line: index) else { return .open }
+        return .folded(file.foldRegions[region].hidden.count)
+    }
+
     func composerTitle(_ sel: LineSelection) -> String {
         let preview = ReviewComment.line(path: file.path, lines: Array(file.lines[sel.range]), body: "")
         if sel.isCharacterSelection {
@@ -479,6 +520,14 @@ struct LineBlock: View {
     }
 }
 
+/// Whether a line starts code that folds, and whether it's folded.
+enum FoldMark: Equatable {
+    case none
+    case open
+    /// Folded, hiding this many lines.
+    case folded(Int)
+}
+
 struct LineRow<Code: View>: View {
     let line: DiffLine
     let digits: Int
@@ -486,6 +535,8 @@ struct LineRow<Code: View>: View {
     /// A line of a whole file: what the diff added is marked in the gutter only, so the code
     /// reads as code.
     var inFullFile = false
+    var fold: FoldMark = .none
+    var onFold: () -> Void = {}
     let onClick: (_ extend: Bool) -> Void
     @ViewBuilder let code: () -> Code
     @State private var hovering = false
@@ -512,10 +563,14 @@ struct LineRow<Code: View>: View {
             .foregroundStyle(.secondary)
             .contentShape(Rectangle())
             .onTapGesture { onClick(NSEvent.modifierFlags.contains(.shift)) }
+            foldButton
             Text(marker)
                 .frame(width: markerWidth)
             code()
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .overlay(alignment: .topTrailing) {
+            if case .folded(let count) = fold { FoldedLinesTag(count: count, action: onFold) }
         }
         .font(codeFont)
         .padding(.vertical, rowPadding)
@@ -525,13 +580,54 @@ struct LineRow<Code: View>: View {
         .overlay(alignment: .topLeading) {
             if hovering {
                 AddCommentButton { onClick(NSEvent.modifierFlags.contains(.shift)) }
-                    .offset(x: gutterTotalWidth(digits) - 4, y: rowPadding - 1)
+                    .offset(x: gutterTotalWidth(digits) - 1, y: rowPadding - 1)
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
         .onHover { inside in
             withAnimation(.easeOut(duration: 0.1)) { hovering = inside }
         }
+    }
+}
+
+extension LineRow {
+    /// The chevron that folds the code under this line: always there when it's folded, on
+    /// hover otherwise, as in VS Code.
+    @ViewBuilder fileprivate var foldButton: some View {
+        let visible = fold != .none && (hovering || fold != .open)
+        Button(action: onFold) {
+            Image(systemName: fold == .open ? "chevron.down" : "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                // Centred on the line's first line of text.
+                .frame(width: foldColumnWidth, height: ceil(CodeFontSettings.shared.lineHeight))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .frame(width: foldColumnWidth)
+        .opacity(visible ? 1 : 0)
+        .disabled(fold == .none)
+        .help(fold == .open ? "Fold" : "Unfold")
+    }
+}
+
+/// After a folded line: how much is folded away. Click to unfold.
+struct FoldedLinesTag: View {
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: "⋯ \(count) line\(count == 1 ? "" : "s")")
+                .font(.caption)
+                .padding(.horizontal, 6).padding(.vertical, 1)
+                .background(Capsule().fill(Color.secondary.opacity(0.15)))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .padding(.trailing, 8)
+        .padding(.top, rowPadding)
+        .help("Unfold")
     }
 }
 

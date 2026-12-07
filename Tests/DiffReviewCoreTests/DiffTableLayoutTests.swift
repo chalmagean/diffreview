@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import DiffReviewCore
 
@@ -38,6 +39,55 @@ struct DiffTableLayoutTests {
         #expect(layout.index(of: .row(file: 0, index: 0)) == nil) // collapsed
         #expect(layout.index(of: .row(file: 1, index: 3)) == nil) // past the end
         #expect(layout.headerRow(ofFile: 2) == nil)
+    }
+
+    @Test func foldedRowsAreLeftOut() {
+        let layout = DiffTableLayout(rowCounts: [5, 2], collapsed: [], hidden: [0: [1, 2]])
+        #expect(layout.rows == [
+            .fileHeader(file: 0), .fileTop(file: 0),
+            .row(file: 0, index: 0), .row(file: 0, index: 3), .row(file: 0, index: 4),
+            .fileHeader(file: 1), .fileTop(file: 1), .row(file: 1, index: 0), .row(file: 1, index: 1),
+        ])
+    }
+
+    @Test func foldedRowsHaveNoTableRowAndTheRestAreFound() {
+        let layout = DiffTableLayout(rowCounts: [5, 2], collapsed: [], hidden: [0: [1, 2]])
+        #expect(layout.index(of: .row(file: 0, index: 1)) == nil)
+        #expect(layout.index(of: .row(file: 0, index: 2)) == nil)
+        for (i, row) in layout.rows.enumerated() {
+            #expect(layout.index(of: row) == i)
+        }
+    }
+
+    @Test func foldingRemovesOnlyTheFoldedRows() {
+        let before = DiffTableLayout(rowCounts: [5, 2], collapsed: [])
+        let after = DiffTableLayout(rowCounts: [5, 2], collapsed: [], hidden: [0: [1, 2]])
+        let changes = after.changes(from: before)
+        // Table rows 3 and 4 were file 0's rows 1 and 2.
+        #expect(changes.removed == IndexSet([3, 4]))
+        #expect(changes.inserted.isEmpty)
+    }
+
+    @Test func unfoldingInsertsTheRowsWhereTheyNowAre() {
+        let before = DiffTableLayout(rowCounts: [5, 2], collapsed: [], hidden: [0: [1, 2], 1: [1]])
+        let after = DiffTableLayout(rowCounts: [5, 2], collapsed: [], hidden: [1: [1]])
+        let changes = after.changes(from: before)
+        #expect(changes.removed.isEmpty)
+        #expect(changes.inserted == IndexSet([3, 4]))
+    }
+
+    @Test func foldingInSeveralFilesAtOnceChangesOnlyTheirRows() {
+        let before = DiffTableLayout(rowCounts: [4, 4], collapsed: [], hidden: [1: [2]])
+        let after = DiffTableLayout(rowCounts: [4, 4], collapsed: [], hidden: [0: [1], 1: [1]])
+        let changes = after.changes(from: before)
+        // Before: h0 t0 r0 r1 r2 r3 h1 t1 r0 r1 r3; after: h0 t0 r0 r2 r3 h1 t1 r0 r2 r3.
+        #expect(changes.removed == IndexSet([3, 9]))
+        #expect(changes.inserted == IndexSet([8]))
+        // Applying them to the old rows gives the new ones.
+        var rows = before.rows
+        for index in changes.removed.reversed() { rows.remove(at: index) }
+        for index in changes.inserted { rows.insert(after.rows[index], at: index) }
+        #expect(rows == after.rows)
     }
 
     @Test func theFileBeingReadIsTheFirstWithCodeOnScreen() {
