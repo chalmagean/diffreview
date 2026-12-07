@@ -6,6 +6,12 @@ import SwiftUI
 struct FileViewerPane: View {
     let viewer: FileViewer
     let file: OpenFile
+    /// How wide the pane opens.
+    let openingWidth: CGFloat
+    /// The opening (`viewer.openings`) the pane has been sized for.
+    @State private var openedAt: Int?
+
+    static let minWidth: CGFloat = 280
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,38 +48,15 @@ struct FileViewerPane: View {
             }
         }
         .background(Color(nsColor: .textBackgroundColor))
-        .background(EvenSplit())
-    }
-}
-
-/// Gives the pane it's in half the room it shares with the pane to its left, when it opens.
-/// A split view otherwise opens a new pane at about its minimum width. Dragged after that, the
-/// divider stays where it's put.
-private struct EvenSplit: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { SplitterView() }
-    func updateNSView(_ view: NSView, context: Context) {}
-
-    private final class SplitterView: NSView {
-        private var isDone = false
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            // Once the split view has laid out its new pane.
-            DispatchQueue.main.async { [weak self] in self?.split() }
-        }
-
-        private func split() {
-            guard !isDone, window != nil else { return }
-            var pane: NSView = self
-            while let parent = pane.superview, !(parent is NSSplitView) { pane = parent }
-            guard let splitView = pane.superview as? NSSplitView else { return }
-            splitView.layoutSubtreeIfNeeded()
-            let panes = splitView.arrangedSubviews
-            guard let index = panes.firstIndex(where: { isDescendant(of: $0) }), index > 0 else { return }
-            isDone = true
-            let left = panes[index - 1].frame.minX
-            splitView.setPosition((left + panes[index].frame.maxX - splitView.dividerThickness) / 2,
-                                  ofDividerAt: index - 1)
+        // A split view opens a new pane at its minimum width, so it's opened with a minimum of
+        // `openingWidth`, then let go to be dragged narrower. Sized in the first layout, the
+        // diff's width changes once, rather than the pane growing in steps that each make the
+        // diff lay out its rows again.
+        .frame(minWidth: openedAt == viewer.openings ? Self.minWidth : max(Self.minWidth, openingWidth),
+               idealWidth: 560)
+        // By count rather than a flag: the split view keeps a pane's state after it's closed.
+        .onChange(of: viewer.openings, initial: true) { _, openings in
+            DispatchQueue.main.async { openedAt = openings }
         }
     }
 }
@@ -102,6 +85,9 @@ private struct FileTextView: NSViewRepresentable {
         let textView = NumberedTextView(frame: .zero, textContainer: container)
         textView.isEditable = false
         textView.isRichText = false
+        // Nothing to rewrite in read-only code; left on, the first file opened waits for
+        // Writing Tools to load.
+        if #available(macOS 15.0, *) { textView.writingToolsBehavior = .none }
         textView.drawsBackground = true
         textView.backgroundColor = .textBackgroundColor
         textView.isVerticallyResizable = true

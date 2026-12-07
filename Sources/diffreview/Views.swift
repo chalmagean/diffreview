@@ -39,6 +39,15 @@ extension NSAppearance {
 
 struct RootView: View {
     @Bindable var store: ReviewStore
+    /// The width the diff and an opened file share. Not observed: it's only read when a file
+    /// opens, so resizing the window doesn't redraw the view.
+    @State private var readingArea = Width()
+
+    final class Width {
+        var width: CGFloat = 0
+    }
+
+    static let diffMinWidth: CGFloat = 480
 
     var body: some View {
         HSplitView {
@@ -50,13 +59,13 @@ struct RootView: View {
                 Divider()
                 HSplitView {
                     DiffView(store: store)
-                        .frame(minWidth: 480)
+                        .frame(minWidth: Self.diffMinWidth)
                     if let file = store.viewer.file {
-                        FileViewerPane(viewer: store.viewer, file: file)
-                            .frame(minWidth: 280, idealWidth: 560)
+                        FileViewerPane(viewer: store.viewer, file: file, openingWidth: min((readingArea.width - 1) / 2, readingArea.width - 1 - Self.diffMinWidth))
                     }
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { readingArea.width = $0 }
             if store.chats.isOpen && store.chats.isAvailable {
                 ChatSidebar(chats: store.chats, onReveal: { store.reveal($0) },
                             onAskAboutReview: { store.askAboutReview($0) })
@@ -72,7 +81,7 @@ struct RootView: View {
     /// Room for every pane that's open: a narrower window grows rather than cutting them off.
     private var minWidth: CGFloat {
         var width: CGFloat = 700
-        if store.viewer.file != nil { width += 280 }
+        if store.viewer.file != nil { width += FileViewerPane.minWidth }
         if store.chats.isOpen && store.chats.isAvailable { width += 300 }
         return width
     }

@@ -64,7 +64,11 @@ struct OpenFile: Identifiable, Sendable {
 @MainActor
 @Observable
 final class FileViewer {
-    private(set) var file: OpenFile?
+    private(set) var file: OpenFile? {
+        didSet { if oldValue == nil, file != nil { openings += 1 } }
+    }
+    /// How many times a file has opened with none open before, i.e. the pane appeared.
+    private(set) var openings = 0
     var isFinding = false
     private(set) var finder = FileFinder(paths: [])
     /// How many times the files have been listed.
