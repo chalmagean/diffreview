@@ -77,14 +77,12 @@ To review everything after commit `abc123`, use `abc123..HEAD` (or `abc123..`).
 
 ### Opening other files
 
-**⌘P** finds any file in the repository and opens it beside the diff, for reading an
-implementation next to its test. It searches like VS Code's Quick Open: type some of the
-letters in order, words in any order, or part of the folders (`models/user`), and add `:42` to
-go to a line. ↑↓ pick, ↩ opens, Esc closes. With nothing typed, recently opened files come
-first, so ⌘P ↩ switches back to the previous one. **⌘W** closes the file.
+**⌘-click** a file's name in its header (or right-click it and choose **Open in VS Code**) to
+open the file in VS Code at its first change, with all of VS Code's code navigation. A deleted
+file has nothing to open.
 
-Files are shown in the version under review, like whole files in the diff: the working tree for
-uncommitted changes, otherwise as committed. They're for reading; comments go on the diff.
+VS Code opens the file as it is in the working tree, which can differ from the version under
+review when you review a commit, range or `--base`.
 
 ### Asking Claude
 
@@ -102,7 +100,7 @@ while Claude is still answering waits its turn.
 Files an answer mentions are links (`app/a.rb`, `a.rb:12-20`, `a.rb#L5`, or a file name only
 one file has). A changed file opens in the diff, scrolled to the lines mentioned and highlighting
 them (in the file's whole view when the diff doesn't show them); any other file in the repository
-opens beside the diff. The chat stays open. Only names of files that exist become links. With no chat open, the sidebar lists them all;
+opens in VS Code, at the line mentioned. The chat stays open. Only names of files that exist become links. With no chat open, the sidebar lists them all;
 click one to open it, and click its header to fold it back into the list. **Chats** in the top
 bar (⌥⌘C) shows or hides the sidebar at any time, and the box at the bottom of the list asks
 about the diff as a whole, in a chat of its own.

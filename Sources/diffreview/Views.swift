@@ -39,15 +39,6 @@ extension NSAppearance {
 
 struct RootView: View {
     @Bindable var store: ReviewStore
-    /// The width the diff and an opened file share. Not observed: it's only read when a file
-    /// opens, so resizing the window doesn't redraw the view.
-    @State private var readingArea = Width()
-
-    final class Width {
-        var width: CGFloat = 0
-    }
-
-    static let diffMinWidth: CGFloat = 480
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,7 +49,7 @@ struct RootView: View {
                 if store.chats.isOpen && store.chats.isAvailable {
                     ChatSidebar(chats: store.chats, guide: store.guide, onReveal: { store.reveal($0) },
                                 onRevealLines: { store.reveal($0) },
-                                onOpenMention: { store.open($0) }, mentions: store.viewer.mentions,
+                                onOpenMention: { store.open($0) }, mentions: store.repository.mentions,
                                 onAskAboutReview: { store.askAboutReview($0) })
                         .frame(minWidth: 300, idealWidth: 400, maxWidth: 700)
                 }
@@ -66,32 +57,20 @@ struct RootView: View {
             StatusBar(account: store.account)
         }
         .frame(minWidth: minWidth, minHeight: 400)
-        .overlay {
-            if store.viewer.isFinding { FileFinderOverlay(viewer: store.viewer) }
-        }
     }
 
     private var diffTab: some View {
         HSplitView {
             FileListView(store: store)
                 .frame(minWidth: 200, idealWidth: 270, maxWidth: 340)
-            HSplitView {
-                DiffView(store: store)
-                    .frame(minWidth: Self.diffMinWidth)
-                if let file = store.viewer.file {
-                    FileViewerPane(viewer: store.viewer, file: file, openingWidth: min((readingArea.width - 1) / 2, readingArea.width - 1 - Self.diffMinWidth))
-                }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { readingArea.width = $0 }
+            DiffView(store: store)
+                .frame(minWidth: 480)
         }
     }
 
     /// Room for every pane that's open: a narrower window grows rather than cutting them off.
     private var minWidth: CGFloat {
-        var width: CGFloat = 700
-        if store.viewer.file != nil { width += FileViewerPane.minWidth }
-        if store.chats.isOpen && store.chats.isAvailable { width += 300 }
-        return width
+        store.chats.isOpen && store.chats.isAvailable ? 1000 : 700
     }
 }
 
@@ -111,14 +90,6 @@ struct TopBar: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button {
-                store.viewer.find()
-            } label: {
-                Image(systemName: "doc.text.magnifyingglass")
-            }
-            .help("Open any file beside the diff (⌘P)")
-            .accessibilityLabel("Open file")
-            .keyboardShortcut("p", modifiers: .command)
             if store.chats.isAvailable {
                 let count = store.chats.chats.count
                 Button {
@@ -291,6 +262,14 @@ struct FileHeader: View {
                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                 .lineLimit(1).truncationMode(.middle)
                 .textSelection(.enabled)
+                // Before the text selection gets the click.
+                .highPriorityGesture(TapGesture().modifiers(.command).onEnded { openInEditor() })
+                .help(file.diff.newPath == nil ? "Deleted: there's no file to open"
+                                               : "⌘-click to open in VS Code")
+                .contextMenu {
+                    Button("Open in VS Code") { openInEditor() }
+                        .disabled(file.diff.newPath == nil)
+                }
             if file.diff.isUntracked { Tag(text: "untracked") }
             if file.diff.isBinary { Tag(text: "binary") }
             if let o = file.diff.oldMode, let n = file.diff.newMode, o != n { Tag(text: "\(o) → \(n)") }
@@ -316,6 +295,12 @@ struct FileHeader: View {
         .overlay(alignment: .top) { Divider() }
         .contentShape(Rectangle())
         .onTapGesture { store.toggleCollapsed(file.id) }
+    }
+
+    /// Opens the file in VS Code at its first change. A deleted file has nothing to open.
+    private func openInEditor() {
+        guard let path = file.diff.newPath else { return }
+        store.repository.openInEditor(path, line: file.diff.firstChangedLine)
     }
 }
 

@@ -175,8 +175,8 @@ final class ReviewStore {
     @ObservationIgnored let draftStore: DraftStore
     /// "Ask Claude" chats, shown in the sidebar on the right.
     @ObservationIgnored let chats: ChatStore
-    /// The file opened beside the diff.
-    @ObservationIgnored let viewer: FileViewer
+    /// The repository's files, which open in VS Code.
+    @ObservationIgnored let repository: RepositoryFiles
     /// Claude explaining each file as the reviewer reaches it, in the chats.
     @ObservationIgnored let guide: GuideStore
     /// The Claude account chats run as, in the status bar.
@@ -209,7 +209,7 @@ final class ReviewStore {
     }
 
     init(files display: [DisplayFile], title: String, repoName: String, context: String?,
-         draftStore: DraftStore, chats: ChatStore, viewer: FileViewer, guide: GuideStore,
+         draftStore: DraftStore, chats: ChatStore, repository: RepositoryFiles, guide: GuideStore,
          account: AccountStore, loadNewContent: ((FileDiff) throws -> String)? = nil) {
         self.files = display
         self.title = title
@@ -217,7 +217,7 @@ final class ReviewStore {
         self.context = context
         self.draftStore = draftStore
         self.chats = chats
-        self.viewer = viewer
+        self.repository = repository
         self.guide = guide
         self.account = account
         self.loadNewContent = loadNewContent
@@ -514,10 +514,10 @@ final class ReviewStore {
 
     /// Shows a file an answer mentions: a changed file in the diff, at the lines mentioned
     /// (highlighted; in the file's whole view when the diff doesn't show them), any other file
-    /// opened beside the diff. The chat stays as it is.
+    /// opened in VS Code. The chat stays as it is.
     func open(_ mention: FileMention) {
         guard let file = filesByPath[mention.path] else {
-            viewer.open(mention.path, line: mention.startLine)
+            repository.openInEditor(mention.path, line: mention.startLine)
             return
         }
         mentionSelection = nil
