@@ -78,9 +78,12 @@ MainActor.assumeIsolated {
                                 load: { [git = loaded.git, range = loaded.range] path in
                                     try git.content(atPath: path, range: range)
                                 })
+        let guide = GuideStore(files: loaded.files.map(\.diff), reviewing: title, context: loaded.context,
+                               directory: loaded.git.root, gitDir: loaded.git.gitDir, chats: chats)
         return ReviewStore(files: loaded.files, title: title, repoName: loaded.git.root.lastPathComponent,
                            context: loaded.context, draftStore: DraftStore(gitDir: loaded.git.gitDir),
-                           chats: chats, viewer: viewer,
+                           chats: chats, viewer: viewer, guide: guide,
+                           account: AccountStore(claudePath: chats.claudePath, directory: loaded.git.root),
                            loadNewContent: { [git = loaded.git, range = loaded.range] file in
                                try git.newContent(of: file, range: range)
                            })

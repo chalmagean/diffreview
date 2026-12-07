@@ -2,9 +2,10 @@ import AppKit
 import DiffReviewCore
 import Observation
 
-/// One "Ask Claude" conversation. Its first message forks the Claude Code session that opened
-/// the review (when there is one), so it answers knowing how the code came to be; follow-ups
-/// continue the fork. The session that opened the review is never changed.
+/// One "Ask Claude" conversation: a file's thread (every question about the file or its lines,
+/// and the guide's explanation of it), or a question about the whole diff. Its first message
+/// forks the Claude Code session that opened the review (or the guide's), so it answers knowing
+/// how the code came to be; follow-ups continue the fork. That session is never changed.
 @MainActor
 @Observable
 final class Chat: Identifiable {
@@ -14,26 +15,48 @@ final class Chat: Identifiable {
         let role: Role
         /// What the user typed (user messages).
         var text: String
+        /// The lines a question is about, when it's about some (user messages).
+        var about: ChatContext?
         var answer = ChatAnswer()
     }
 
     let id = UUID()
     let context: ChatContext
+    /// The file this chat is the thread of; nil for a question about the whole diff.
+    let file: String?
     var messages: [Message] = []
+    /// Questions asked while Claude was still answering, sent in turn.
+    var queued: [(question: String, about: ChatContext?)] = []
     /// This chat's own session, once Claude has started it.
     var sessionID: String?
-    /// The chat began as a copy of the reviewing session (false: a fresh session).
+    /// The session the chat began as a copy of: the reviewing one, or the one that worked out
+    /// the branch's goal (the guide's). nil: a fresh session.
+    let forkSource: String?
+    /// The chat began as a copy of `forkSource` (false: a fresh session).
     var isForked: Bool
-    /// Why the reviewing session couldn't be forked, when the chat fell back to a fresh one.
+    /// Why the session couldn't be forked, when the chat fell back to a fresh one.
     var forkError: String?
-    var isRunning: Bool { process != nil }
+    var isRunning: Bool { run != nil }
     var draft = ""
 
-    @ObservationIgnored fileprivate var process: Process?
+    @ObservationIgnored fileprivate var run: ClaudeRun?
 
-    init(context: ChatContext, isForked: Bool) {
+    init(context: ChatContext, forkSource: String?, file: String? = nil) {
         self.context = context
-        self.isForked = isForked
+        self.forkSource = forkSource
+        self.isForked = forkSource != nil
+        self.file = file
+    }
+
+    /// What's highlighted in the diff while the chat is open: the lines of the latest question
+    /// about some, else what the chat is about.
+    var focus: ChatContext {
+        messages.last(where: { $0.about != nil })?.about ?? context
+    }
+
+    /// The message Claude is writing, or wrote last.
+    var answering: Message.ID? {
+        messages.last(where: { $0.role == .assistant })?.id
     }
 }
 
@@ -51,14 +74,12 @@ final class ChatStore {
     /// What's under review, named in each chat's first message.
     private let reviewing: String
     private let directory: URL
-    /// Each `claude` run is recorded here (arguments, exit status, stderr, and the output
-    /// lines that aren't streamed text), so a failure can be looked into after the fact.
-    private let logURL: URL
+    private let log: ClaudeLog
 
     init(directory: URL, gitDir: URL, reviewing: String, sessionArgument: String?) {
         let env = ProcessInfo.processInfo.environment
         self.directory = directory
-        self.logURL = gitDir.appendingPathComponent("diffreview/chats.log")
+        self.log = ClaudeLog(url: gitDir.appendingPathComponent("diffreview/chats.log"))
         self.reviewing = reviewing
         parentSession = ClaudeCommand.parentSession(argument: sessionArgument, environment: env)
         claudePath = ClaudeCommand.locate(environment: env, home: NSHomeDirectory())
@@ -67,32 +88,92 @@ final class ChatStore {
     var isAvailable: Bool { claudePath != nil }
     var active: Chat? { chats.first { $0.id == activeID } }
 
-    /// Opens a new chat about `context` and sends the question.
-    func ask(_ question: String, about context: ChatContext) {
-        let chat = Chat(context: context, isForked: parentSession != nil)
-        chats.append(chat)
-        activeID = chat.id
-        isOpen = true
-        send(question, in: chat)
+    /// The session new file threads fork: the guide's, once it has worked out the branch's
+    /// goal, so they know the whole change. nil: the session that opened the review.
+    var threadSource: String?
+
+    /// The file's thread, if it has one.
+    func thread(for path: String) -> Chat? {
+        chats.first { $0.file == path }
     }
 
-    func send(_ text: String, in chat: Chat) {
-        let question = ChatPrompt.followUp(text)
-        guard !question.isEmpty, !chat.isRunning else { return }
-        chat.messages.append(.init(role: .user, text: question))
-        chat.messages.append(.init(role: .assistant, text: ""))
-        // Until Claude has started the chat's session (or if it never did), a message is the
-        // chat's first: it carries the code it's about.
-        if let session = chat.sessionID {
-            run(question, resume: session, fork: false, in: chat)
+    /// Asks about `context` and opens the chat. A question about a file or its lines goes into
+    /// that file's thread (started if there's none yet), with the lines quoted; a question
+    /// about the whole diff starts a chat of its own.
+    func ask(_ question: String, about context: ChatContext) {
+        let chat: Chat
+        if context.path.isEmpty {
+            chat = Chat(context: context, forkSource: parentSession)
+            chats.append(chat)
         } else {
-            let prompt = ChatPrompt.first(question: question, context: chat.context, reviewing: reviewing)
-            run(prompt, resume: chat.isForked ? parentSession : nil, fork: true, in: chat)
+            chat = thread(for: context.path) ?? startThread(context.path)
+        }
+        activeID = chat.id
+        isOpen = true
+        submit(ChatPrompt.followUp(question), about: context.startAnchor == nil ? nil : context, in: chat)
+    }
+
+    /// Starts a file's thread with Claude speaking first: `prompt` is sent but not shown, and
+    /// its answer is the thread's first message (the guide's explanation of the file). It forks
+    /// `session` when given, else `threadSource`, else the session that opened the review.
+    @discardableResult
+    func open(file path: String, opening prompt: String, forking session: String?, activate: Bool) -> Chat {
+        let chat = startThread(path, forking: session)
+        if activate {
+            activeID = chat.id
+            isOpen = true
+        }
+        chat.messages.append(.init(role: .assistant, text: ""))
+        run(prompt, resume: chat.isForked ? chat.forkSource : nil, fork: true, in: chat)
+        return chat
+    }
+
+    private func startThread(_ path: String, forking session: String? = nil) -> Chat {
+        let chat = Chat(context: .file(path: path), forkSource: session ?? threadSource ?? parentSession, file: path)
+        chats.append(chat)
+        return chat
+    }
+
+    /// A follow-up typed in the chat.
+    func send(_ text: String, in chat: Chat) {
+        submit(ChatPrompt.followUp(text), about: nil, in: chat)
+    }
+
+    /// Shows the question in the chat and sends it, or queues it while Claude is still answering.
+    private func submit(_ question: String, about lines: ChatContext?, in chat: Chat) {
+        guard !question.isEmpty else { return }
+        chat.messages.append(.init(role: .user, text: question, about: lines))
+        if chat.isRunning {
+            chat.queued.append((question, lines))
+        } else {
+            dispatch(question, about: lines, in: chat)
         }
     }
 
+    private func dispatch(_ question: String, about lines: ChatContext?, in chat: Chat) {
+        chat.messages.append(.init(role: .assistant, text: ""))
+        // Until Claude has started the chat's session (or if it never did), a message is the
+        // chat's first: it frames the question and carries the code it's about.
+        if let session = chat.sessionID {
+            let prompt = lines.map { ChatPrompt.question(question, about: $0) } ?? question
+            run(prompt, resume: session, fork: false, in: chat)
+        } else {
+            let prompt = ChatPrompt.first(question: question, context: lines ?? chat.context, reviewing: reviewing)
+            run(prompt, resume: chat.isForked ? chat.forkSource : nil, fork: true, in: chat)
+        }
+    }
+
+    /// Sends the next queued question, once Claude has finished answering.
+    private func sendQueued(_ chat: Chat) {
+        guard !chat.isRunning, !chat.queued.isEmpty else { return }
+        let next = chat.queued.removeFirst()
+        dispatch(next.question, about: next.about, in: chat)
+    }
+
+    /// Stops the answer, and drops the questions waiting behind it (they stay shown, unanswered).
     func stop(_ chat: Chat) {
-        chat.process?.terminate()
+        chat.queued.removeAll()
+        chat.run?.stop()
     }
 
     /// Removes a chat (stopping its answer); if it was open, the sidebar goes back to the list.
@@ -109,7 +190,7 @@ final class ChatStore {
 
     /// Before the app exits: no `claude` is left running on its own.
     func stopAll() {
-        for chat in chats { chat.process?.terminate() }
+        for chat in chats { chat.run?.stop() }
     }
 
     // MARK: - Running claude
@@ -119,73 +200,25 @@ final class ChatStore {
             finish(chat, error: "The claude command wasn't found on PATH or in ~/.local/bin.")
             return
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: claudePath)
-        process.arguments = ClaudeCommand.arguments(resume: resume, fork: fork)
-        process.environment = ClaudeCommand.environment(ProcessInfo.processInfo.environment)
-        process.currentDirectoryURL = directory
-
-        let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
-        process.standardInput = stdin
-        process.standardOutput = stdout
-        process.standardError = stderr
-
-        let reader = LineReader()
-        let notable = ErrorCollector()
-        stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            let lines = data.isEmpty ? reader.finish() : reader.append(data)
-            if data.isEmpty { handle.readabilityHandler = nil }
-            guard !lines.isEmpty else { return }
-            // Streamed text and whole assistant messages are the answer, shown in the chat;
-            // everything else (init, results, plain-text errors) goes to the log.
-            for line in lines where !line.hasPrefix(#"{"type":"stream_event""#) && !line.hasPrefix(#"{"type":"assistant""#) {
-                notable.append(Data((String(line.prefix(4000)) + "\n").utf8))
-            }
-            let events = lines.flatMap(ClaudeStream.parse)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.apply(events, to: chat) }
-            }
-        }
-        let errors = ErrorCollector()
-        stderr.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil } else { errors.append(data) }
-        }
-        let arguments = process.arguments ?? []
-        process.terminationHandler = { [weak self] finished in
-            let status = finished.terminationStatus
-            let reason = finished.terminationReason
-            // Let the last output lines arrive before deciding how the turn ended.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                MainActor.assumeIsolated {
-                    self?.log("""
-                        claude \(arguments.joined(separator: " "))
-                        exit status: \(status)\(reason == .uncaughtSignal ? " (signal)" : "")
-                        stderr:
-                        \(errors.text)
-                        output:
-                        \(notable.text)
-                        """)
-                    self?.ended(chat, status: status, stopped: reason == .uncaughtSignal,
-                                stderr: errors.text, resume: resume, fork: fork, prompt: prompt)
-                }
-            }
-        }
-
         do {
-            try process.run()
+            chat.run = try ClaudeRun(
+                executable: claudePath, arguments: ClaudeCommand.arguments(resume: resume, fork: fork),
+                directory: directory, prompt: prompt, log: log,
+                onLines: { [weak self] lines in self?.apply(lines.flatMap(ClaudeStream.parse), to: chat) },
+                onEnd: { [weak self] ending in self?.ended(chat, ending, resume: resume, fork: fork, prompt: prompt) })
         } catch {
             finish(chat, error: "Couldn't start claude: \(error.localizedDescription)")
-            return
         }
-        chat.process = process
-        stdin.fileHandleForWriting.write(Data(prompt.utf8))
-        try? stdin.fileHandleForWriting.close()
+    }
+
+    /// The answer being written: the last of Claude's messages (questions queued meanwhile
+    /// come after it).
+    private func answerIndex(_ chat: Chat) -> Int? {
+        chat.messages.lastIndex { $0.role == .assistant }
     }
 
     private func apply(_ events: [ClaudeEvent], to chat: Chat) {
-        guard let last = chat.messages.indices.last else { return }
+        guard let last = answerIndex(chat) else { return }
         for event in events {
             switch event {
             case .session(let id):
@@ -199,16 +232,17 @@ final class ChatStore {
         }
     }
 
-    private func ended(_ chat: Chat, status: Int32, stopped: Bool, stderr: String,
-                       resume: String?, fork: Bool, prompt: String) {
-        chat.process = nil
-        guard let last = chat.messages.indices.last else { return }
+    private func ended(_ chat: Chat, _ ending: ClaudeRun.Ending, resume: String?, fork: Bool, prompt: String) {
+        chat.run = nil
+        // Whatever happened, the next question asked meanwhile goes now (unless a retry is running).
+        defer { if !ending.stopped { sendQueued(chat) } }
+        guard let last = answerIndex(chat) else { return }
         var answer = chat.messages[last].answer
         // The reviewing session couldn't be forked (it may not have been saved yet):
         // ask again in a fresh session, which only knows the code.
-        if fork, resume != nil, !stopped, answer.text.isEmpty, status != 0 || answer.error != nil {
-            let reason = answer.error ?? stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            chat.forkError = reason.isEmpty ? "claude exited with status \(status)." : reason
+        if fork, resume != nil, !ending.stopped, answer.text.isEmpty, ending.status != 0 || answer.error != nil {
+            let reason = answer.error ?? ending.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            chat.forkError = reason.isEmpty ? "claude exited with status \(ending.status)." : reason
             chat.isForked = false
             chat.sessionID = nil
             chat.messages[last].answer = ChatAnswer()
@@ -216,71 +250,18 @@ final class ChatStore {
             return
         }
         guard !answer.isDone else { return }
-        if stopped {
+        if ending.stopped {
             answer.apply(.result(text: answer.text.isEmpty ? "Stopped." : "", isError: answer.text.isEmpty, session: nil))
         } else {
-            let message = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            answer.apply(.result(text: message.isEmpty ? "claude exited with status \(status)." : message,
+            let message = ending.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            answer.apply(.result(text: message.isEmpty ? "claude exited with status \(ending.status)." : message,
                                  isError: true, session: nil))
         }
         chat.messages[last].answer = answer
     }
 
-    /// Appends an entry to the log; failing to write it never gets in the way of a chat.
-    private func log(_ entry: String) {
-        let text = "=== \(Date().formatted(.iso8601))\n\(entry)\n"
-        try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // Kept small: past 1 MB it starts over.
-        let size = (try? FileManager.default.attributesOfItem(atPath: logURL.path)[.size] as? Int) ?? 0
-        if size < 1_000_000, let handle = try? FileHandle(forWritingTo: logURL) {
-            handle.seekToEndOfFile()
-            handle.write(Data(text.utf8))
-            try? handle.close()
-        } else {
-            try? Data(text.utf8).write(to: logURL)
-        }
-    }
-
     private func finish(_ chat: Chat, error: String) {
-        guard let last = chat.messages.indices.last else { return }
+        guard let last = answerIndex(chat) else { return }
         chat.messages[last].answer.apply(.result(text: error, isError: true, session: nil))
-    }
-}
-
-/// Cuts stdout into lines; called from the pipe's reading thread only.
-private final class LineReader: @unchecked Sendable {
-    private var buffer = Data()
-
-    func append(_ data: Data) -> [String] {
-        buffer.append(data)
-        var lines: [String] = []
-        while let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {
-            lines.append(String(decoding: buffer[buffer.startIndex..<newline], as: UTF8.self))
-            buffer.removeSubrange(buffer.startIndex...newline)
-        }
-        return lines
-    }
-
-    func finish() -> [String] {
-        defer { buffer = Data() }
-        return buffer.isEmpty ? [] : [String(decoding: buffer, as: UTF8.self)]
-    }
-}
-
-/// stderr, collected on the pipe's thread and read once the process has ended.
-private final class ErrorCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-
-    func append(_ chunk: Data) {
-        lock.lock()
-        data.append(chunk)
-        lock.unlock()
-    }
-
-    var text: String {
-        lock.lock()
-        defer { lock.unlock() }
-        return String(decoding: data, as: UTF8.self)
     }
 }

@@ -75,6 +75,9 @@ final class FileViewer {
     private(set) var listings = 0
     /// Why the repository's files couldn't be listed.
     private(set) var listError: String?
+    /// Finds the files Claude's answers mention, to make them links: the changed files at
+    /// first, every file of the repository once they're listed (at startup, in the background).
+    private(set) var mentions: FileMentionFinder
 
     /// Opened files, latest first.
     @ObservationIgnored private var recent: [String] = []
@@ -89,16 +92,26 @@ final class FileViewer {
         self.changed = changed
         self.list = list
         self.load = load
+        mentions = FileMentionFinder(changed: changed, all: [])
+        listFiles()
     }
 
     /// Shows the finder, with the files as last listed until they're listed again.
     func find() {
         isFinding = true
+        listFiles()
+    }
+
+    /// Lists the repository's files, for the finder and for links to files in answers.
+    private func listFiles() {
         Task {
-            let result = await Task.detached { [list] in Result { FileFinder(paths: try list()) } }.value
+            let result = await Task.detached { [list] in Result { try list() } }.value
             switch result {
-            case .success(let found): (finder, listError) = (found, nil)
-            case .failure(let error): listError = "\(error)"
+            case .success(let paths):
+                (finder, listError) = (FileFinder(paths: paths), nil)
+                mentions = FileMentionFinder(changed: changed, all: paths)
+            case .failure(let error):
+                listError = "\(error)"
             }
             listings += 1
         }

@@ -93,10 +93,19 @@ To ask about code instead of commenting on it, type your question in the comment
 right of the diff, and you can keep asking follow-ups there (⌘↩ sends) without leaving the
 review. While a chat is open, the code it's about stays highlighted in the diff.
 
-Every **Ask Claude** starts a chat of its own. With no chat open, the sidebar lists them all;
+Each file has one conversation: every **Ask Claude** about a file or its lines goes into that
+file's thread, so the discussion of a file builds up in one place (and the guide's explanation
+of it, below, starts the same thread). Each question shows which lines it's about; click that to
+see them, and the lines of the latest question stay highlighted in the diff. A question asked
+while Claude is still answering waits its turn.
+
+Files an answer mentions are links (`app/a.rb`, `a.rb:12-20`, `a.rb#L5`, or a file name only
+one file has). A changed file opens in the diff, scrolled to the lines mentioned and highlighting
+them (in the file's whole view when the diff doesn't show them); any other file in the repository
+opens beside the diff. The chat stays open. Only names of files that exist become links. With no chat open, the sidebar lists them all;
 click one to open it, and click its header to fold it back into the list. **Chats** in the top
 bar (⌥⌘C) shows or hides the sidebar at any time, and the box at the bottom of the list asks
-about the diff as a whole.
+about the diff as a whole, in a chat of its own.
 
 Chats run `claude -p` (Claude Code in headless mode) in the repository, so they need `claude`
 on your `PATH` (or in `~/.local/bin`) and use your Claude Code login. They can only read: the
@@ -110,6 +119,12 @@ nothing from the chats goes into it. Run `diffreview` yourself and chats start a
 which can read the code but don't know its history. Pass `--session <id>` to fork a session of
 your choice.
 
+The status bar at the bottom of the window shows the Claude account chats and the guide run
+as: its email, plan and config folder. Each config folder (`CLAUDE_CONFIG_DIR`) has its own
+sign-in, so this tells apart accounts kept in different folders. It turns orange when you're signed
+out or the sign-in ends within three days, with a button that copies the command to sign in again.
+It's checked with `claude auth status` at startup and when diffreview comes back to the front.
+
 Chats aren't part of the review and aren't saved: they end when the window closes. Each
 `claude` run is logged to `.git/diffreview/chats.log` (its arguments, exit status, stderr and
 the output that isn't answer text), which is where to look if a chat fails.
@@ -118,6 +133,31 @@ Drafts are saved automatically to `.git/diffreview/comments.json`, so closing th
 window doesn't lose work: the next run picks up where you left off. The file is
 deleted when you submit. If you close the window while a comment is still being
 typed, that text is kept as a comment.
+
+### The guide
+
+For changes to code you don't know yet, Claude can explain them as you review, the way a
+senior developer would walk a new colleague through them. Click **Explain this branch** at the
+top of the chats:
+
+1. Claude first works out **what the branch is for**: the problem it solves (what was wrong,
+   risky or missing before) and the approach, from the commit messages, the docs and the code.
+   That takes a minute or two, and stays at the top of the chats.
+2. Then, whenever you stay on a file for a moment, **that file's conversation** opens in the
+   chats, with Claude explaining it: a few sentences on what changed there and what it does for
+   the branch's goal, then folded sections (why it's built this way, how it's better than
+   before, what's worth checking) to open when you want to go deeper. Reply to ask about
+   anything it says. Scroll to another file and its conversation takes over; a chat about
+   some lines you're in isn't taken away.
+
+Every file's conversation continues from the session that worked out the goal, so Claude
+already knows the whole change. Files you scroll past without stopping aren't explained, so
+only the files you read cost a Claude run.
+
+The goal runs like a chat (`claude -p`, read-only, forking the session that opened the review
+when there is one). It's saved in `.git/diffreview/brief.json` and used again when the same
+diff is reopened; the arrow beside it works it out again. Its runs are logged to
+`.git/diffreview/guide.log`, the file conversations to `chats.log`.
 
 ### Output format
 

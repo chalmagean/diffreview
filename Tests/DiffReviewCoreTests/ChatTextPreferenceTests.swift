@@ -12,13 +12,13 @@ struct ChatTextPreferenceTests {
         return defaults
     }
 
-    @Test("defaults to the system typeface at 15 pt, 1.5 line height, standard theme")
+    @Test("defaults to the system typeface at 15 pt, 1.65 line height, standard theme")
     func defaults() {
         let pref = ChatTextPreference.load(from: makeDefaults())
         #expect(pref == .default)
         #expect(pref.typeface == .system)
         #expect(pref.size == 15)
-        #expect(pref.lineHeight == 1.5)
+        #expect(pref.lineHeight == 1.65)
         #expect(pref.theme == .standard)
     }
 
@@ -57,10 +57,10 @@ struct ChatTextPreferenceTests {
         #expect(tight.lineSpacing == 0)
     }
 
-    @Test("paragraphs are spaced in proportion to the text")
+    @Test("paragraphs are spaced in proportion to the text, a full line apart")
     func paragraphSpacing() {
-        #expect(ChatTextPreference(typeface: .system, size: 20, lineHeight: 1.5, theme: .standard).paragraphSpacing == 14)
-        #expect(ChatTextPreference.default.paragraphSpacing == 10.5)
+        #expect(ChatTextPreference(typeface: .system, size: 20, lineHeight: 1.5, theme: .standard).paragraphSpacing == 20)
+        #expect(ChatTextPreference.default.paragraphSpacing == 15)
     }
 
     @Test("every typeface and theme has a title for the settings menu")

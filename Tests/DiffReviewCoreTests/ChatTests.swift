@@ -134,6 +134,22 @@ struct ChatPromptTests {
     func followUp() {
         #expect(ChatPrompt.followUp("  and this?  ") == "and this?")
     }
+
+    @Test("a question about some lines, in a conversation already going, quotes them first")
+    func aboutLines() {
+        let lines = [DiffLine(kind: .addition, text: "policy.check", oldNumber: nil, newNumber: 3)]
+        let context = ChatContext.lines(path: "app/a.rb", lines: lines, selectedText: nil)
+        let prompt = ChatPrompt.question("  Why here?\n", about: context)
+        #expect(prompt.hasPrefix("I'm asking about `app/a.rb`, line 3"))
+        #expect(prompt.contains("policy.check"))
+        #expect(prompt.hasSuffix("Question: Why here?"))
+        #expect(!prompt.contains("Don't change any files"))
+    }
+
+    @Test("an empty question about some lines sends nothing")
+    func emptyAboutLines() {
+        #expect(ChatPrompt.question("   ", about: .file(path: "a.rb")) == "")
+    }
 }
 
 @Suite("ClaudeCommand")

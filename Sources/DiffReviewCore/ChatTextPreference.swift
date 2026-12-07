@@ -37,7 +37,7 @@ public struct ChatTextPreference: Equatable, Sendable {
 
     public static let sizeRange: ClosedRange<Double> = 11...26
     public static let lineHeightRange: ClosedRange<Double> = 1.2...2.2
-    public static let `default` = ChatTextPreference(typeface: .system, size: 15, lineHeight: 1.5, theme: .standard)
+    public static let `default` = ChatTextPreference(typeface: .system, size: 15, lineHeight: 1.65, theme: .standard)
 
     static let typefaceKey = "chatTypeface"
     static let sizeKey = "chatFontSize"
@@ -61,8 +61,8 @@ public struct ChatTextPreference: Equatable, Sendable {
     /// Points added between lines: fonts already set lines about 1.2 times their size apart.
     public var lineSpacing: Double { max(0, size * (lineHeight - 1.2)) }
 
-    /// Space between paragraphs, list blocks and the like.
-    public var paragraphSpacing: Double { size * 0.7 }
+    /// Space between paragraphs, list blocks and the like: a full line, so each stands apart.
+    public var paragraphSpacing: Double { size }
 
     public static func load(from defaults: UserDefaults = .standard) -> ChatTextPreference {
         let size = defaults.double(forKey: sizeKey)       // 0 when missing

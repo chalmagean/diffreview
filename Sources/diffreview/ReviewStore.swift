@@ -142,6 +142,8 @@ final class ReviewStore {
     /// Why a file's whole version couldn't be shown, by file id.
     private(set) var fullFileErrors: [Int: String] = [:]
     var selection: LineSelection?
+    /// The lines a file mention in a chat pointed at, highlighted until a line is clicked.
+    private(set) var mentionSelection: LineSelection?
     /// A text selection is being dragged out; the composer waits until it's done.
     var isDraggingSelection = false
     var composerText = ""
@@ -150,8 +152,12 @@ final class ReviewStore {
     var editingID: UUID?
     var editText = ""
     var scrollRequest: ScrollRequest?
-    /// The file the diff is scrolled to, highlighted in the sidebar.
-    private(set) var visibleFileID: Int?
+    /// The file the diff is scrolled to, highlighted in the sidebar. The guide follows it.
+    private(set) var visibleFileID: Int? {
+        didSet {
+            if let id = visibleFileID, id != oldValue, files.indices.contains(id) { guide.fileShown(files[id].path) }
+        }
+    }
 
     struct ScrollRequest: Equatable {
         let fileID: Int
@@ -171,6 +177,10 @@ final class ReviewStore {
     @ObservationIgnored let chats: ChatStore
     /// The file opened beside the diff.
     @ObservationIgnored let viewer: FileViewer
+    /// Claude explaining each file as the reviewer reaches it, in the chats.
+    @ObservationIgnored let guide: GuideStore
+    /// The Claude account chats run as, in the status bar.
+    @ObservationIgnored let account: AccountStore
     /// Reads a file's new version, for showing it whole; nil when that isn't possible.
     @ObservationIgnored private let loadNewContent: ((FileDiff) throws -> String)?
     @ObservationIgnored var onSubmit: ((String) -> Void)?
@@ -199,8 +209,8 @@ final class ReviewStore {
     }
 
     init(files display: [DisplayFile], title: String, repoName: String, context: String?,
-         draftStore: DraftStore, chats: ChatStore, viewer: FileViewer,
-         loadNewContent: ((FileDiff) throws -> String)? = nil) {
+         draftStore: DraftStore, chats: ChatStore, viewer: FileViewer, guide: GuideStore,
+         account: AccountStore, loadNewContent: ((FileDiff) throws -> String)? = nil) {
         self.files = display
         self.title = title
         self.repoName = repoName
@@ -208,11 +218,15 @@ final class ReviewStore {
         self.draftStore = draftStore
         self.chats = chats
         self.viewer = viewer
+        self.guide = guide
+        self.account = account
         self.loadNewContent = loadNewContent
         self.draft = draftStore.load() ?? ReviewDraft()
         self.filesByPath = Dictionary(display.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         self.collapsed = Set(display.filter(\.diff.startsCollapsed).map(\.id))
         rebuildIndex()
+        // The diff opens at its first file.
+        if let first = display.first { guide.fileShown(first.path) }
     }
 
     // MARK: - Derived
@@ -264,6 +278,7 @@ final class ReviewStore {
         }
         // Line indices mean other lines in the other view.
         if selection?.fileID == id { cancelComposer() }
+        if mentionSelection?.fileID == id { mentionSelection = nil }
         if value { showingFullFile.insert(id) } else { showingFullFile.remove(id) }
         collapsed.remove(id)
         rebuildIndex()
@@ -291,6 +306,7 @@ final class ReviewStore {
 
     func click(fileID: Int, lineIndex: Int, extend: Bool) {
         editingID = nil
+        mentionSelection = nil
         if extend, var sel = selection, sel.fileID == fileID {
             sel.head = lineIndex
             selection = sel
@@ -302,7 +318,7 @@ final class ReviewStore {
     /// Whole-line selection highlight (character selections highlight text instead), for the
     /// selection being made and for the code the open chat is about.
     func isSelected(fileID: Int, lineIndex: Int) -> Bool {
-        [selection, chatSelection].contains { sel in
+        [selection, chatSelection, mentionSelection].contains { sel in
             guard let sel, sel.fileID == fileID, !sel.isCharacterSelection else { return false }
             return sel.range.contains(lineIndex)
         }
@@ -311,12 +327,13 @@ final class ReviewStore {
     func highlight(fileID: Int, lineIndex: Int) -> LineHighlight? {
         highlight(of: selection, fileID: fileID, lineIndex: lineIndex)
             ?? highlight(of: chatSelection, fileID: fileID, lineIndex: lineIndex)
+            ?? highlight(of: mentionSelection, fileID: fileID, lineIndex: lineIndex)
     }
 
     /// The code the active chat is about, as a selection, while the chats are showing: it
     /// stays highlighted as it was when the question was asked.
     private var chatSelection: LineSelection? {
-        guard chats.isOpen, let context = chats.active?.context,
+        guard chats.isOpen, let context = chats.active?.focus,
               let start = context.startAnchor, let end = context.endAnchor,
               let id = filesByPath[context.path]?.id,
               let first = shown(id).lineOfAnchor[start], let last = shown(id).lineOfAnchor[end] else { return nil }
@@ -495,12 +512,53 @@ final class ReviewStore {
         scrollRequest = ScrollRequest(fileID: fileID)
     }
 
-    /// Scrolls the diff to the code a chat is about.
-    func reveal(_ chat: Chat) {
-        guard let file = filesByPath[chat.context.path] else { return }
+    /// Shows a file an answer mentions: a changed file in the diff, at the lines mentioned
+    /// (highlighted; in the file's whole view when the diff doesn't show them), any other file
+    /// opened beside the diff. The chat stays as it is.
+    func open(_ mention: FileMention) {
+        guard let file = filesByPath[mention.path] else {
+            viewer.open(mention.path, line: mention.startLine)
+            return
+        }
+        mentionSelection = nil
         collapsed.remove(file.id)
         visibleFileID = file.id
-        let line = chat.context.startAnchor.flatMap { shown(file.id).lineOfAnchor[$0] }
+        guard let start = mention.startLine else {
+            scrollRequest = ScrollRequest(fileID: file.id)
+            return
+        }
+        let lines = start...max(start, mention.endLine ?? start)
+        var rows = shownRows(file.id, lines)
+        if rows == nil, canShowFullFile(file.id) {
+            setShowsFullFile(file.id, true)
+            rows = shownRows(file.id, lines)
+        }
+        guard let rows else {
+            scrollRequest = ScrollRequest(fileID: file.id)
+            return
+        }
+        mentionSelection = LineSelection(fileID: file.id, anchor: rows.lowerBound, head: rows.upperBound)
+        scrollRequest = ScrollRequest(fileID: file.id, lineIndex: rows.lowerBound)
+    }
+
+    /// The rows on screen for some of a file's new-version lines; nil when none are shown.
+    private func shownRows(_ id: Int, _ lines: ClosedRange<Int>) -> ClosedRange<Int>? {
+        let rows = lines.compactMap { shown(id).lineOfAnchor[LineAnchor(side: .new, line: $0)] }
+        guard let first = rows.min(), let last = rows.max() else { return nil }
+        return first...last
+    }
+
+    /// Scrolls the diff to the code a chat is about (the lines of its latest question about some).
+    func reveal(_ chat: Chat) {
+        reveal(chat.focus)
+    }
+
+    /// Scrolls the diff to some code: a file, or lines in it.
+    func reveal(_ context: ChatContext) {
+        guard let file = filesByPath[context.path] else { return }
+        collapsed.remove(file.id)
+        visibleFileID = file.id
+        let line = context.startAnchor.flatMap { shown(file.id).lineOfAnchor[$0] }
         scrollRequest = ScrollRequest(fileID: file.id, lineIndex: line)
     }
 

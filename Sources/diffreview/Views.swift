@@ -50,31 +50,39 @@ struct RootView: View {
     static let diffMinWidth: CGFloat = 480
 
     var body: some View {
-        HSplitView {
-            FileListView(store: store)
-                .frame(minWidth: 200, idealWidth: 270, maxWidth: 340)
-            // The toolbar spans the diff and the file opened beside it: both are what's read.
-            VStack(spacing: 0) {
-                TopBar(store: store)
-                Divider()
-                HSplitView {
-                    DiffView(store: store)
-                        .frame(minWidth: Self.diffMinWidth)
-                    if let file = store.viewer.file {
-                        FileViewerPane(viewer: store.viewer, file: file, openingWidth: min((readingArea.width - 1) / 2, readingArea.width - 1 - Self.diffMinWidth))
-                    }
+        VStack(spacing: 0) {
+            TopBar(store: store)
+            Divider()
+            HSplitView {
+                diffTab
+                if store.chats.isOpen && store.chats.isAvailable {
+                    ChatSidebar(chats: store.chats, guide: store.guide, onReveal: { store.reveal($0) },
+                                onRevealLines: { store.reveal($0) },
+                                onOpenMention: { store.open($0) }, mentions: store.viewer.mentions,
+                                onAskAboutReview: { store.askAboutReview($0) })
+                        .frame(minWidth: 300, idealWidth: 400, maxWidth: 700)
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { readingArea.width = $0 }
-            if store.chats.isOpen && store.chats.isAvailable {
-                ChatSidebar(chats: store.chats, onReveal: { store.reveal($0) },
-                            onAskAboutReview: { store.askAboutReview($0) })
-                    .frame(minWidth: 300, idealWidth: 400, maxWidth: 700)
-            }
+            StatusBar(account: store.account)
         }
         .frame(minWidth: minWidth, minHeight: 400)
         .overlay {
             if store.viewer.isFinding { FileFinderOverlay(viewer: store.viewer) }
+        }
+    }
+
+    private var diffTab: some View {
+        HSplitView {
+            FileListView(store: store)
+                .frame(minWidth: 200, idealWidth: 270, maxWidth: 340)
+            HSplitView {
+                DiffView(store: store)
+                    .frame(minWidth: Self.diffMinWidth)
+                if let file = store.viewer.file {
+                    FileViewerPane(viewer: store.viewer, file: file, openingWidth: min((readingArea.width - 1) / 2, readingArea.width - 1 - Self.diffMinWidth))
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { readingArea.width = $0 }
         }
     }
 

@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store = loadStore()
         store.onSubmit = { [store] markdown in
             store?.chats.stopAll()
+            store?.guide.stop()
             FileHandle.standardOutput.write(Data(markdown.utf8))
             exit(0)
         }
@@ -69,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Closing without submitting: keep the draft on disk, print nothing, exit 1.
     func cancel() -> Never {
         store.chats.stopAll()
+        store.guide.stop()
         store.saveNow()
         exit(1)
     }

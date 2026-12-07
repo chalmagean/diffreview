@@ -7,34 +7,157 @@ import SwiftUI
 @MainActor private var chatFont: Font { ChatTextSettings.shared.font() }
 @MainActor private var chatTheme: ChatTheme { ChatTextSettings.shared.theme }
 
-/// The "Ask Claude" chats, on the right of the diff. Like an accordion: the list of chats,
-/// or one chat opened to fill the sidebar, folding back into the list when closed.
+/// The "Ask Claude" chats, on the right of the diff: the guide's take on the branch at the top,
+/// then like an accordion: the list of chats, or one chat opened to fill the sidebar, folding
+/// back into the list when closed. With the guide on, the file on screen's conversation opens
+/// by itself.
 struct ChatSidebar: View {
     @Bindable var chats: ChatStore
+    let guide: GuideStore
     /// Scrolls the diff to the code a chat is about.
     let onReveal: (Chat) -> Void
+    /// Scrolls the diff to the lines a question was about.
+    let onRevealLines: (ChatContext) -> Void
+    /// Shows a file an answer mentions (the chat stays as it is).
+    let onOpenMention: (FileMention) -> Void
+    /// Finds the files answers mention.
+    let mentions: FileMentionFinder
     /// Starts a chat about the whole diff.
     let onAskAboutReview: (String) -> Void
 
     var body: some View {
-        Group {
-            if let chat = chats.active {
-                ChatView(chats: chats, chat: chat,
-                         onCollapse: { withAnimation(.easeOut(duration: 0.15)) { chats.collapse() } })
-                    // A fresh view per chat, so scroll position and focus don't carry over.
-                    .id(chat.id)
-                    .transition(.opacity)
-            } else {
-                ChatList(chats: chats,
-                         onOpen: { chat in
-                             withAnimation(.easeOut(duration: 0.15)) { chats.activeID = chat.id }
-                             onReveal(chat)
-                         },
-                         onAskAboutReview: onAskAboutReview)
-                    .transition(.opacity)
+        VStack(spacing: 0) {
+            GuideCard(guide: guide)
+            Divider()
+            Group {
+                if let chat = chats.active {
+                    ChatView(chats: chats, chat: chat, onRevealLines: onRevealLines,
+                             onCollapse: { withAnimation(.easeOut(duration: 0.15)) { chats.collapse() } })
+                        // A fresh view per chat, so scroll position and focus don't carry over.
+                        .id(chat.id)
+                        .transition(.opacity)
+                } else {
+                    ChatList(chats: chats,
+                             onOpen: { chat in
+                                 withAnimation(.easeOut(duration: 0.15)) { chats.activeID = chat.id }
+                                 onReveal(chat)
+                             },
+                             onAskAboutReview: onAskAboutReview)
+                        .transition(.opacity)
+                }
             }
+            .frame(maxHeight: .infinity)
         }
         .chatThemed(chatTheme)
+        // Files mentioned in answers are links: they open in the diff or beside it; other
+        // links open as usual.
+        .environment(\.fileMentions, mentions)
+        .environment(\.openURL, OpenURLAction { url in
+            guard let mention = FileMention(url: url) else { return .systemAction }
+            onOpenMention(mention)
+            return .handled
+        })
+    }
+}
+
+/// The top of the sidebar: the branch's goal, once the guide has worked it out, or the button
+/// that starts the guide.
+private struct GuideCard: View {
+    let guide: GuideStore
+    @State private var showsMore = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch guide.state {
+            case .off:
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "graduationcap").foregroundStyle(.secondary).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("New to this code?").font(ChatTextSettings.shared.font(weight: .semibold))
+                        Text("Claude works out why these changes were made, then explains each file as you reach it. You can ask about anything it says.")
+                            .font(ChatTextSettings.shared.font(scale: 0.9))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Explain this branch", action: guide.start)
+                            .controlSize(.small)
+                    }
+                }
+            case .working:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Working out what this branch is for…").font(ChatTextSettings.shared.font(scale: 0.95))
+                    Spacer()
+                    Button("Stop", action: guide.stop).controlSize(.small)
+                }
+                if let step = guide.activity.last {
+                    Text(step)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+            case .ready(let brief):
+                HStack(alignment: .firstTextBaseline) {
+                    Text("WHAT THIS BRANCH IS FOR")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+                    Spacer()
+                    Button(action: guide.start) {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 10))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Work out the branch’s goal again")
+                }
+                Text(LocalizedStringKey(brief.goal))
+                    .font(ChatTextSettings.shared.font(weight: .semibold))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !brief.problem.isEmpty || !brief.approach.isEmpty {
+                    DisclosureGroup(isExpanded: $showsMore) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !brief.problem.isEmpty { labelled("The problem", brief.problem) }
+                            if !brief.approach.isEmpty { labelled("The approach", brief.approach) }
+                        }
+                        .padding(.top, 4)
+                    } label: {
+                        Text("The problem, and the approach")
+                            .font(ChatTextSettings.shared.font(scale: 0.9))
+                            .foregroundStyle(.secondary)
+                            .onTapGesture { withAnimation { showsMore.toggle() } }
+                    }
+                }
+            case .failed(let error):
+                Label {
+                    Text(error)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.red)
+                }
+                .font(.system(size: 11))
+                Button("Try again", action: guide.start).controlSize(.small)
+            }
+            if let error = guide.forkError {
+                Text("Couldn't fork the Claude Code session that opened this review, so the guide comes from a new session that doesn't know the code's history. claude said: \(error)")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.orange)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(chatTheme.panel.opacity(0.5))
+    }
+
+    private func labelled(_ label: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label.uppercased()).font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+            Text(LocalizedStringKey(text))
+                .font(ChatTextSettings.shared.font(scale: 0.92))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -111,8 +234,11 @@ private struct ChatRow: View {
                 Text(chat.context.title)
                     .font(ChatTextSettings.shared.font(scale: 0.95, weight: .semibold))
                     .lineLimit(1).truncationMode(.middle)
-                if let first = chat.messages.first(where: { $0.role == .user }) {
-                    Text(first.text)
+                // What was asked first; for a conversation Claude opened, how its answer starts.
+                let preview = chat.messages.first(where: { $0.role == .user })?.text
+                    ?? chat.messages.first?.answer.text.components(separatedBy: "\n").first
+                if let preview, !preview.isEmpty {
+                    Text(preview)
                         .font(ChatTextSettings.shared.font(scale: 0.9))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -195,6 +321,7 @@ private struct ChatInput: View {
 private struct ChatView: View {
     let chats: ChatStore
     @Bindable var chat: Chat
+    let onRevealLines: (ChatContext) -> Void
     let onCollapse: () -> Void
 
     var body: some View {
@@ -203,13 +330,14 @@ private struct ChatView: View {
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: ChatTextSettings.shared.paragraphSpacing * 1.8) {
+                    LazyVStack(alignment: .leading, spacing: ChatTextSettings.shared.paragraphSpacing * 1.6) {
                         ForEach(chat.messages) { message in
-                            MessageView(message: message, isRunning: chat.isRunning && message.id == chat.messages.last?.id)
+                            MessageView(message: message, isRunning: chat.isRunning && message.id == chat.answering,
+                                        onRevealLines: onRevealLines)
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 14)
+                    .padding(.horizontal, 20).padding(.vertical, 18)
                 }
                 .onChange(of: chat.messages.last?.answer) { proxy.scrollTo("bottom", anchor: .bottom) }
                 .onChange(of: chat.messages.count) { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -238,6 +366,10 @@ private struct ChatHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
+                Text(chat.context.title)
+                    .font(ChatTextSettings.shared.font(scale: 0.95, weight: .semibold))
+                    .lineLimit(1).truncationMode(.middle)
+                    .padding(.leading, 6)
                 Spacer()
                 Button(action: onCollapse) {
                     Image(systemName: "xmark")
@@ -252,7 +384,7 @@ private struct ChatHeader: View {
             }
             if let error = chat.forkError {
                 Label {
-                    Text("Couldn't fork the Claude Code session that opened this review, so a new session is answering. It can read the code but doesn't know its history. claude said: \(error)")
+                    Text("Couldn't continue from the Claude Code session this chat started from, so a new session is answering. It can read the code but doesn't know its history. claude said: \(error)")
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 } icon: {
@@ -269,19 +401,34 @@ private struct ChatHeader: View {
 private struct MessageView: View {
     let message: Chat.Message
     let isRunning: Bool
+    let onRevealLines: (ChatContext) -> Void
 
     var body: some View {
         switch message.role {
         case .user:
-            Text(message.text)
-                .font(chatFont)
-                .lineSpacing(ChatTextSettings.shared.lineSpacing)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(chatTheme.bubble))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 30)
+            VStack(alignment: .trailing, spacing: 5) {
+                // In a file's thread, which lines the question is about; click to see them.
+                if let about = message.about {
+                    Button {
+                        onRevealLines(about)
+                    } label: {
+                        Label(Self.linesLabel(about), systemImage: "text.alignleft")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show these lines in the diff")
+                }
+                Text(message.text)
+                    .font(chatFont)
+                    .lineSpacing(ChatTextSettings.shared.lineSpacing)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(chatTheme.bubble))
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 30)
         case .assistant:
             VStack(alignment: .leading, spacing: 6) {
                 let answer = message.answer
@@ -306,6 +453,11 @@ private struct MessageView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// "Lines 3–4" from a lines context's title ("a.rb · Lines 3–4"): the file is the thread's.
+    private static func linesLabel(_ context: ChatContext) -> String {
+        context.title.components(separatedBy: " · ").last ?? context.title
     }
 }
 
@@ -338,26 +490,45 @@ private struct ActivityList: View {
     }
 }
 
+/// Finds the files an answer mentions, to make them links (none, outside the chats).
+extension EnvironmentValues {
+    @Entry var fileMentions: FileMentionFinder = .empty
+}
+
 /// Markdown from Claude, block by block: paragraphs, headings, lists, quotes, tables and
-/// code. Text inside them gets inline styling (bold, italics, `code`, links).
+/// code. Text inside them gets inline styling (bold, italics, `code`, links), and the files
+/// it mentions are links (opened through the `openURL` action the chats set).
 struct AnswerText: View {
-    let text: String
+    let blocks: [AnswerBlocks.Block]
+    @Environment(\.fileMentions) private var mentions
+
+    init(text: String) {
+        blocks = AnswerBlocks.split(text)
+    }
+
+    init(blocks: [AnswerBlocks.Block]) {
+        self.blocks = blocks
+    }
 
     var body: some View {
-        let blocks = AnswerBlocks.split(text)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 view(for: block)
                     .padding(.top, index == 0 ? 0 : gap(before: block, after: blocks[index - 1]))
             }
         }
+        // Lines of about 70 characters, however wide the sidebar: longer ones are hard to follow
+        // back to the start of the next.
+        .frame(maxWidth: ChatTextSettings.shared.preference.size * 38, alignment: .leading)
     }
 
-    /// List items sit close together; other blocks get a paragraph's space, headings more.
+    /// List items and folds sit close together, as one group; other blocks get a paragraph's
+    /// space, headings more above them.
     private func gap(before block: AnswerBlocks.Block, after previous: AnswerBlocks.Block) -> CGFloat {
         let paragraph = ChatTextSettings.shared.paragraphSpacing
         switch (previous, block) {
-        case (.listItem, .listItem): return paragraph * 0.35
+        case (.listItem, .listItem): return paragraph * 0.45
+        case (.fold, .fold): return paragraph * 0.4
         case (_, .heading): return paragraph * 1.5
         default: return paragraph
         }
@@ -366,23 +537,23 @@ struct AnswerText: View {
     @ViewBuilder private func view(for block: AnswerBlocks.Block) -> some View {
         switch block {
         case .prose(let prose):
-            Self.styled(prose)
+            styled(prose)
         case .heading(let level, let title):
-            Text(Self.inline(title))
+            Text(Self.inline(title, mentions: mentions))
                 .font(ChatTextSettings.shared.font(scale: level == 1 ? 1.35 : level == 2 ? 1.2 : 1.05, weight: .semibold))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .listItem(let marker, let depth, let item):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(marker)
-                    .font(chatFont)
+                    .font(ChatTextSettings.shared.font(weight: marker == "•" ? .regular : .semibold))
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 16, alignment: .trailing)
-                Self.styled(item)
+                styled(item)
             }
-            .padding(.leading, CGFloat(depth) * 20)
+            .padding(.leading, CGFloat(depth) * 22 + 2)
         case .quote(let quote):
-            Self.styled(quote)
+            styled(quote)
                 .foregroundStyle(.secondary)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) {
@@ -390,19 +561,21 @@ struct AnswerText: View {
                 }
         case .rule:
             Divider()
+        case .fold(let title, let body):
+            FoldView(title: title, body: body)
         case .table(let header, let rows):
             ScrollView(.horizontal) {
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
                     GridRow {
                         ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
-                            Text(Self.inline(cell)).font(ChatTextSettings.shared.font(scale: 0.9, weight: .semibold))
+                            Text(Self.inline(cell, mentions: mentions)).font(ChatTextSettings.shared.font(scale: 0.9, weight: .semibold))
                         }
                     }
                     Divider()
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(Self.inline(cell)).font(ChatTextSettings.shared.font(scale: 0.9))
+                                Text(Self.inline(cell, mentions: mentions)).font(ChatTextSettings.shared.font(scale: 0.9))
                             }
                         }
                     }
@@ -418,34 +591,120 @@ struct AnswerText: View {
             ScrollView(.horizontal) {
                 Text(code)
                     .font(codeFont)
-                    .lineSpacing(2)
+                    .lineSpacing(4)
                     .textSelection(.enabled)
                     .fixedSize()
-                    .padding(10)
+                    .padding(.horizontal, 14).padding(.vertical, 12)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6).fill(chatTheme.panel))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.2)))
+            .background(RoundedRectangle(cornerRadius: 8).fill(chatTheme.panel))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.18)))
         }
     }
 
     /// Running text in the chat font.
-    private static func styled(_ text: String) -> some View {
-        Text(inline(text))
+    private func styled(_ text: String) -> some View {
+        Text(Self.inline(text, mentions: mentions))
             .font(chatFont)
             .lineSpacing(ChatTextSettings.shared.lineSpacing)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Inline markdown, with `code` in a monospaced font on a tinted background.
-    private static func inline(_ text: String) -> AttributedString {
+    /// Inline markdown, with `code` in a monospaced font, a little smaller, on a tinted
+    /// background with a thin space of padding either side (a run of text can't be padded, but
+    /// the spaces take the background too), and bold a touch heavier than the text around it.
+    /// Files it mentions that `mentions` knows become links to them.
+    static func inline(_ text: String, mentions: FileMentionFinder = .empty) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        guard var styled = try? AttributedString(markdown: text, options: options) else { return AttributedString(text) }
-        for run in styled.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            styled[run.range].font = .system(size: ChatTextSettings.shared.preference.size * 0.9, design: .monospaced)
-            styled[run.range].backgroundColor = Color.secondary.opacity(0.15)
+        guard let parsed = try? AttributedString(markdown: text, options: options) else { return AttributedString(text) }
+        let size = ChatTextSettings.shared.preference.size
+        var styled = AttributedString()
+        for run in parsed.runs {
+            let intent = run.inlinePresentationIntent ?? []
+            if intent.contains(.code) {
+                var code = AttributedString("\u{202F}" + String(parsed[run.range].characters) + "\u{202F}")
+                code.font = .system(size: size * 0.88, weight: .medium, design: .monospaced)
+                code.backgroundColor = Color.secondary.opacity(0.14)
+                styled += code
+            } else {
+                var piece = AttributedString(parsed[run.range])
+                if intent.contains(.stronglyEmphasized) {
+                    piece.font = ChatTextSettings.shared.font(weight: .semibold)
+                }
+                styled += piece
+            }
         }
-        return styled
+        return linkingFiles(in: styled, mentions)
+    }
+
+    /// Puts a link on every file mentioned in the text, and points links Claude wrote to a file
+    /// ("[a.rb](app/a.rb#L3)") at that file.
+    private static func linkingFiles(in text: AttributedString, _ mentions: FileMentionFinder) -> AttributedString {
+        var text = text
+        let written = text.runs.compactMap { run -> (Range<AttributedString.Index>, URL)? in
+            guard let link = run.link, link.scheme == nil,
+                  let mention = mentions.resolve(link.relativeString) else { return nil }
+            return (run.range, mention.url)
+        }
+        for (range, url) in written { text[range].link = url }
+
+        // Mentions are found in the plain characters; the same character offsets are used to
+        // find them in the attributed text.
+        let plain = String(text.characters)
+        for match in mentions.mentions(in: plain) {
+            let offset = plain.distance(from: plain.startIndex, to: match.range.lowerBound)
+            let length = plain.distance(from: match.range.lowerBound, to: match.range.upperBound)
+            let start = text.characters.index(text.startIndex, offsetBy: offset)
+            let end = text.characters.index(start, offsetBy: length)
+            // A mention inside a link Claude wrote keeps that link.
+            guard !text[start..<end].runs.contains(where: { $0.link != nil }) else { continue }
+            text[start..<end].link = match.mention.url
+        }
+        return text
+    }
+}
+
+/// A folded section of an answer (`<details>`): its title, and the rest when it's opened.
+private struct FoldView: View {
+    let title: String
+    let body_: [AnswerBlocks.Block]
+    @State private var open = false
+    @State private var hovering = false
+
+    init(title: String, body: [AnswerBlocks.Block]) {
+        self.title = title
+        self.body_ = body
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .foregroundStyle(.secondary)
+                    Text(AnswerText.inline(title))
+                        .font(ChatTextSettings.shared.font(weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            if open {
+                Divider().padding(.horizontal, 14)
+                // AnyView: a fold's body is an answer of its own, and could hold folds.
+                AnyView(AnswerText(blocks: body_))
+                    .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 14)
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 10).fill(chatTheme.panel.opacity(hovering || open ? 1 : 0.65)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.15)))
     }
 }

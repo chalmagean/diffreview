@@ -53,15 +53,20 @@ public struct ChatContext: Equatable, Sendable {
     /// A question about the whole diff. It names the changed files, so even a fresh session
     /// knows what's under review.
     public static func review(files: [FileDiff]) -> ChatContext {
+        ChatContext(title: "Whole diff",
+                    description: "the changes as a whole. The files changed are:\n\n" + fileList(files),
+                    path: "")
+    }
+
+    /// The changed files as a markdown list, each with what happened to it.
+    static func fileList(_ files: [FileDiff]) -> String {
         var lines = files.prefix(reviewFileLimit).map { "- `\($0.path)` (\(summary(of: $0)))" }
         if files.count > reviewFileLimit { lines.append("- …and \(files.count - reviewFileLimit) more") }
-        return ChatContext(title: "Whole diff",
-                           description: "the changes as a whole. The files changed are:\n\n" + lines.joined(separator: "\n"),
-                           path: "")
+        return lines.joined(separator: "\n")
     }
 
     /// "+2 −1", "deleted", "added, +10", "renamed from a.rb, +1 −1".
-    private static func summary(of file: FileDiff) -> String {
+    static func summary(of file: FileDiff) -> String {
         if file.status == .deleted { return "deleted" }
         var parts: [String] = []
         switch file.status {
@@ -103,6 +108,15 @@ public enum ChatPrompt {
 
     public static func followUp(_ text: String) -> String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A question about some code, asked in a conversation already going (a file's thread):
+    /// the code comes first, since the session hasn't seen this question's lines. Empty when
+    /// the question is.
+    public static func question(_ text: String, about context: ChatContext) -> String {
+        let question = followUp(text)
+        guard !question.isEmpty else { return "" }
+        return "I'm asking about \(context.description)\n\nQuestion: \(question)"
     }
 }
 
@@ -232,9 +246,92 @@ public enum AnswerBlocks {
         case quote(String)
         case rule
         case table(header: [String], rows: [[String]])
+        /// A `<details>` section: shown folded, its summary as the title, opened for the rest.
+        case fold(title: String, body: [Block])
     }
 
+    /// Cuts out `<details>` sections (folds) outside code blocks; the rest is markdown. A
+    /// section still being streamed (no `</details>` yet) is a fold of what's come so far.
     public static func split(_ text: String) -> [Block] {
+        var blocks: [Block] = []
+        var plain: [String] = []
+        // The length of the open code fence, while inside one: <details> there is code.
+        var fence: Int?
+        let lines = text.components(separatedBy: "\n")
+
+        func flushPlain() {
+            if !plain.isEmpty { blocks += markdown(plain.joined(separator: "\n")) }
+            plain = []
+        }
+
+        var i = 0
+        while i < lines.count {
+            let line = lines[i]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let backticks = trimmed.prefix { $0 == "`" }.count
+            if let open = fence {
+                if backticks >= open && trimmed.allSatisfy({ $0 == "`" }) { fence = nil }
+                plain.append(line)
+                i += 1
+                continue
+            }
+            if backticks >= 3 {
+                fence = backticks
+                plain.append(line)
+                i += 1
+                continue
+            }
+            guard trimmed.lowercased().hasPrefix("<details") else {
+                plain.append(line)
+                i += 1
+                continue
+            }
+            flushPlain()
+            // What follows the opening tag, up to </details> (on this line or a later one).
+            var inner: [String] = []
+            func take(_ text: String) -> Bool {
+                if let close = text.range(of: "</details>", options: .caseInsensitive) {
+                    inner.append(String(text[..<close.lowerBound]))
+                    return true
+                }
+                inner.append(text)
+                return false
+            }
+            let afterTag = trimmed.firstIndex(of: ">").map { String(trimmed[trimmed.index(after: $0)...]) } ?? ""
+            var closed = take(afterTag)
+            i += 1
+            while !closed, i < lines.count {
+                closed = take(lines[i])
+                i += 1
+            }
+            blocks.append(fold(inner.joined(separator: "\n")))
+        }
+        flushPlain()
+        return blocks
+    }
+
+    /// A fold from what's between `<details>` and `</details>`: its `<summary>` is the title.
+    private static func fold(_ inner: String) -> Block {
+        var body = inner
+        var title = ""
+        if let open = body.range(of: "<summary>", options: .caseInsensitive) {
+            if let close = body.range(of: "</summary>", options: .caseInsensitive, range: open.upperBound..<body.endIndex) {
+                title = String(body[open.upperBound..<close.lowerBound])
+                body.removeSubrange(open.lowerBound..<close.upperBound)
+            } else {
+                // The summary is still being streamed: its first line so far is the title.
+                let rest = body[open.upperBound...]
+                let end = rest.firstIndex(of: "\n") ?? rest.endIndex
+                title = String(rest[..<end])
+                body = String(rest[end...])
+            }
+        }
+        title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .fold(title: title.isEmpty ? "More" : title, body: markdown(body))
+    }
+
+    /// Markdown's blocks, without folds.
+    private static func markdown(_ text: String) -> [Block] {
         var blocks: [Block] = []
         let lines = text.components(separatedBy: "\n")
         var paragraph: [String] = []
