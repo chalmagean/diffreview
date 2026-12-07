@@ -44,15 +44,18 @@ struct RootView: View {
         HSplitView {
             FileListView(store: store)
                 .frame(minWidth: 200, idealWidth: 270, maxWidth: 340)
+            // The toolbar spans the diff and the file opened beside it: both are what's read.
             VStack(spacing: 0) {
                 TopBar(store: store)
                 Divider()
-                DiffView(store: store)
-            }
-            .frame(minWidth: 480)
-            if let file = store.viewer.file {
-                FileViewerPane(viewer: store.viewer, file: file)
-                    .frame(minWidth: 280, idealWidth: 560)
+                HSplitView {
+                    DiffView(store: store)
+                        .frame(minWidth: 480)
+                    if let file = store.viewer.file {
+                        FileViewerPane(viewer: store.viewer, file: file)
+                            .frame(minWidth: 280, idealWidth: 560)
+                    }
+                }
             }
             if store.chats.isOpen && store.chats.isAvailable {
                 ChatSidebar(chats: store.chats, onReveal: { store.reveal($0) },

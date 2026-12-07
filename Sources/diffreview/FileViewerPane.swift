@@ -9,24 +9,28 @@ struct FileViewerPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Laid out like a file header in the diff.
             HStack(spacing: 8) {
+                Image(systemName: "doc.text")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14)
                 Text(file.path)
                     .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    .lineLimit(1).truncationMode(.head)
+                    .lineLimit(1).truncationMode(.middle)
                     .textSelection(.enabled)
                     .help(file.path)
                 Spacer(minLength: 0)
-                Button { viewer.close() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
+                Button { viewer.close() } label: { Label("Close", systemImage: "xmark") }
+                    .controlSize(.small)
                     .help("Close this file (⌘W)")
-                    .accessibilityLabel("Close file")
                     // Takes ⌘W from the window, which would close the whole review.
                     .keyboardShortcut("w", modifiers: .command)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
+            .frame(maxWidth: .infinity)
             .background(.bar)
-            Divider()
+            .overlay(alignment: .bottom) { Divider() }
             switch file.content {
             case .code(let code):
                 FileTextView(code: code, line: file.line, font: CodeFontSettings.shared.nsFont)
@@ -90,6 +94,8 @@ private struct FileTextView: NSViewRepresentable {
         layoutManager.allowsNonContiguousLayout = true
         let container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = false
+        // Code starts right after the gutter, as in the diff.
+        container.lineFragmentPadding = 0
         layoutManager.addTextContainer(container)
         context.coordinator.addLayoutManager(layoutManager)
 
@@ -116,8 +122,24 @@ private struct FileTextView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let textView = scroll.documentView as? NumberedTextView, textView.codeFont != font else { return }
-        context.coordinator.setAttributedString(CodeLineNSView.attributed(code.text, tokens: code.tokens, font: font))
+        context.coordinator.setAttributedString(Self.spacedLikeDiffRows(
+            CodeLineNSView.attributed(code.text, tokens: code.tokens, font: font)))
         textView.codeFont = font
+    }
+
+    /// Each line gets the room a diff row adds above and below its text, so lines sit as far
+    /// apart as they do in the diff.
+    private static func spacedLikeDiffRows(_ text: NSAttributedString) -> NSAttributedString {
+        let spaced = NSMutableAttributedString(attributedString: text)
+        let whole = NSRange(location: 0, length: spaced.length)
+        spaced.enumerateAttribute(.paragraphStyle, in: whole) { value, range, _ in
+            let paragraph = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+                ?? NSMutableParagraphStyle()
+            paragraph.paragraphSpacingBefore = rowPadding
+            paragraph.paragraphSpacing = rowPadding
+            spaced.addAttribute(.paragraphStyle, value: paragraph, range: range)
+        }
+        return spaced
     }
 }
 
@@ -133,13 +155,12 @@ private final class NumberedTextView: NSTextView {
         }
     }
 
-    private static let padding: CGFloat = 12
-    private var gutterWidth: CGFloat {
-        let digit = ("0" as NSString).size(withAttributes: [.font: codeFont ?? .systemFont(ofSize: 12)]).width
-        return Self.padding + ceil(CGFloat(max(3, String(lineStarts.count).count)) * digit) + Self.padding
-    }
+    /// Sized like one of the diff's line-number columns, so numbers line up the same way.
+    private var numberWidth: CGFloat { gutterWidth(max(3, String(lineStarts.count).count)) }
+    /// The number column, its padding and the diff's +/- marker column, which code follows.
+    private var codeOffset: CGFloat { numberWidth + 4 + markerWidth }
 
-    override var textContainerOrigin: NSPoint { NSPoint(x: gutterWidth, y: 0) }
+    override var textContainerOrigin: NSPoint { NSPoint(x: codeOffset, y: 0) }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -148,7 +169,7 @@ private final class NumberedTextView: NSTextView {
 
     private func fitContainer() {
         guard let textContainer, codeFont != nil else { return }
-        let width = max(50, bounds.width - gutterWidth)
+        let width = max(50, bounds.width - codeOffset)
         if textContainer.size.width != width {
             textContainer.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
         }
@@ -184,7 +205,7 @@ private final class NumberedTextView: NSTextView {
         super.drawBackground(in: rect)
         guard let layoutManager, let textContainer, let codeFont else { return }
         let attributes: [NSAttributedString.Key: Any] = [.font: codeFont, .foregroundColor: NSColor.secondaryLabelColor]
-        let right = gutterWidth - Self.padding
+        let right = numberWidth
         let length = (string as NSString).length
         let visible = layoutManager.glyphRange(forBoundingRect: NSRect(x: 0, y: rect.minY, width: textContainer.size.width, height: rect.height),
                                                in: textContainer)
@@ -192,12 +213,18 @@ private final class NumberedTextView: NSTextView {
         var line = firstLine(startingAtOrAfter: characters.location)
         while line < lineStarts.count, lineStarts[line] <= NSMaxRange(characters) {
             let start = lineStarts[line]
-            // An empty last line has no glyphs, only the room after the final newline.
-            let fragment = start < length
-                ? layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: start), effectiveRange: nil)
-                : layoutManager.extraLineFragmentRect
+            // On the line's own baseline, below the room left above it. An empty last line has
+            // no glyphs, only the room after the final newline.
+            let top: CGFloat
+            if start < length {
+                let glyph = layoutManager.glyphIndexForCharacter(at: start)
+                let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                top = fragment.minY + layoutManager.location(forGlyphAt: glyph).y - codeFont.ascender
+            } else {
+                top = layoutManager.extraLineFragmentRect.minY + rowPadding
+            }
             let number = "\(line + 1)" as NSString
-            number.draw(at: NSPoint(x: right - number.size(withAttributes: attributes).width, y: fragment.minY),
+            number.draw(at: NSPoint(x: right - number.size(withAttributes: attributes).width, y: top),
                         withAttributes: attributes)
             line += 1
         }
