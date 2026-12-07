@@ -1,19 +1,31 @@
 import Foundation
 
-/// Opening a file in VS Code, through its URL scheme: `vscode://file/{full path}:line:column`
-/// (code.visualstudio.com/docs/configure/command-line, "Opening VS Code with URLs").
+/// Opening a file in VS Code, in the context of the project: its `code` command opens the
+/// repository as the window's folder (or brings forward the window that has it open), and the
+/// file in it at a line (code.visualstudio.com/docs/configure/command-line).
 public enum VSCode {
-    /// The link that opens `path`, a path from the repository's root, at `line` (the top when
-    /// there's none). The file opens as it is on disk, in the working tree.
-    public static func url(path: String, root: URL, line: Int?) -> URL? {
-        let file = root.appendingPathComponent(path).path
-        guard let escaped = file.addingPercentEncoding(withAllowedCharacters: pathAllowed) else { return nil }
-        return URL(string: "vscode://file\(escaped):\(line ?? 1):1")
+    /// The bundle identifier of VS Code, to open the folder and file without the `code` command.
+    public static let bundleIdentifier = "com.microsoft.VSCode"
+
+    /// The arguments to `code` that open `path`, a path from the repository's root, at `line`
+    /// (the top when there's none). The file opens as it is on disk, in the working tree.
+    public static func arguments(path: String, root: URL, line: Int?) -> [String] {
+        [root.path, "--goto", "\(root.appendingPathComponent(path).path):\(line ?? 1):1"]
     }
 
-    /// What can stay as it is in the path: URL path characters, but not ":" (it separates the
-    /// line) nor ";" (some parsers end the path there).
-    private static let pathAllowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: ":;"))
+    /// The `code` executable: on PATH, else where "Shell Command: Install 'code' … in PATH"
+    /// puts it, else inside the app (code.visualstudio.com/docs/setup/mac).
+    public static func locate(environment: [String: String], home: String,
+                              isExecutable: (String) -> Bool = FileManager.default.isExecutableFile(atPath:)) -> String? {
+        let pathDirs = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        let inApp = "Visual Studio Code.app/Contents/Resources/app/bin"
+        let fallbacks = ["/usr/local/bin", "/opt/homebrew/bin", "/Applications/" + inApp, home + "/Applications/" + inApp]
+        for dir in pathDirs + fallbacks where !dir.isEmpty {
+            let candidate = (dir as NSString).appendingPathComponent("code")
+            if isExecutable(candidate) { return candidate }
+        }
+        return nil
+    }
 }
 
 extension FileDiff {

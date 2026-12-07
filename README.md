@@ -78,9 +78,13 @@ To review everything after commit `abc123`, use `abc123..HEAD` (or `abc123..`).
 
 ### Opening other files
 
-**⌘-click** a file's name in its header (or right-click it and choose **Open in VS Code**) to
-open the file in VS Code at its first change, with all of VS Code's code navigation. A deleted
-file has nothing to open.
+The **`</>`** button in a file's header (or **⌘-click** on its name, or right-click it and
+choose **Open in VS Code**) opens the file in VS Code at its first change, in a window with the
+repository open as its folder, so code navigation works across the project. If a window already
+has the repository open, the file opens there. This uses VS Code's `code` command (run **Shell
+Command: Install 'code' command in PATH** from VS Code's Command Palette, or have VS Code in
+Applications); without it, the folder and file still open together, but at the top of the
+file. A deleted file has nothing to open.
 
 VS Code opens the file as it is in the working tree, which can differ from the version under
 review when you review a commit, range or `--base`.

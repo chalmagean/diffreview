@@ -77,6 +77,27 @@ struct FoldingTests {
         }
     }
 
+    @Test("test cases count as methods, so a test file folds to its list of tests")
+    func testCases() {
+        let tests = [
+            "test \"an empty upload is refused\" do", "test 'it works' do", "it \"refuses it\" do",
+            "it 'refuses it' do", "specify \"x\" do", "scenario \"signing in\" do", "should \"work\" do",
+            "it(\"adds\", () => {", "test('adds', async () => {", "it.each(cases)(\"adds %i\", (n) => {",
+        ]
+        for line in tests {
+            #expect(Folding.isDefinition(line), "\(line)")
+        }
+        // Groups of tests hold all of a file's tests: folding them would hide every test.
+        let groups = [
+            "describe \"Uploads\" do", "context \"when signed in\" do", "describe(\"uploads\", () => {",
+            "RSpec.describe Upload do", "class UploadTest < ActiveSupport::TestCase", "items.each do |item|",
+            "it", "test_helper.call(x)",
+        ]
+        for line in groups {
+            #expect(!Folding.isDefinition(line), "\(line)")
+        }
+    }
+
     @Test("regions say whether they're a definition")
     func regionKind() {
         let regions = Folding.regions(lines: ["class A", "  def b", "    x", "  end", "end"])

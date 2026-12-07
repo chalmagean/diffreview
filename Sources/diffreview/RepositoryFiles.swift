@@ -23,9 +23,25 @@ final class RepositoryFiles {
         }
     }
 
-    /// Opens `path`, a path from the repository's root, in VS Code at `line`.
+    /// Opens `path`, a path from the repository's root, in VS Code at `line`, in a window with
+    /// the repository open as its folder, so the rest of the project is at hand.
     func openInEditor(_ path: String, line: Int?) {
-        guard let url = VSCode.url(path: path, root: root, line: line) else { return }
-        NSWorkspace.shared.open(url)
+        if let code = VSCode.locate(environment: ProcessInfo.processInfo.environment, home: NSHomeDirectory()) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: code)
+            process.arguments = VSCode.arguments(path: path, root: root, line: line)
+            // stdout is the review's output: nothing of code's may end up in it.
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            if (try? process.run()) != nil { return }
+        }
+        // Without the code command: the folder and the file, given to the app together. The
+        // file opens in the folder's window, at its top.
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: VSCode.bundleIdentifier) else {
+            NSSound.beep()
+            return
+        }
+        NSWorkspace.shared.open([root, root.appendingPathComponent(path)], withApplicationAt: app,
+                                configuration: NSWorkspace.OpenConfiguration())
     }
 }

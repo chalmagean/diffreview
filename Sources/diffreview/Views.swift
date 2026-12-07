@@ -286,6 +286,14 @@ struct FileHeader: View {
             // Over a space of its own size, rather than in the row: laid out next to the
             // selectable path, the segmented control makes SwiftUI log "AttributeGraph: cycle
             // detected" for every header.
+            Button(action: openInEditor) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+            }
+            .controlSize(.small)
+            .disabled(file.diff.newPath == nil)
+            .help(file.diff.newPath == nil ? "Deleted: there's no file to open"
+                                           : "Open in VS Code, in the project's window (⌘-click the name)")
+            .accessibilityLabel("Open in VS Code")
             FoldMethodsButton(store: store, fileID: file.id)
             Color.clear.frame(width: 50, height: 18)
                 .overlay { ViewModeSwitch(store: store, fileID: file.id) }

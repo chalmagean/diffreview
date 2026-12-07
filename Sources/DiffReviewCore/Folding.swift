@@ -72,7 +72,8 @@ public enum Folding {
     /// assigned to a name, or a typed signature (`public void run(`) as in Java or C#.
     public static func isDefinition(_ line: String) -> Bool {
         let text = line.trimmingCharacters(in: .whitespaces)
-        if text.firstMatch(of: keyword) != nil || text.firstMatch(of: arrowFunction) != nil { return true }
+        if text.firstMatch(of: keyword) != nil || text.firstMatch(of: arrowFunction) != nil
+            || text.firstMatch(of: testCase) != nil { return true }
         guard let match = text.firstMatch(of: typedSignature) else { return false }
         let words = match.1.split(whereSeparator: \.isWhitespace)
         guard let first = words.first, let last = words.last else { return false }
@@ -88,6 +89,10 @@ public enum Folding {
         #"^(?:"# + modifiers + #"\s+)*(?:(?:def|defp|func|function|fn|fun|sub|init|deinit)\b|function\*)"#)
     nonisolated(unsafe) private static let arrowFunction = try! Regex(
         #"^(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[\w$]+\s*=>)"#)
+    /// A test case, named by a string: Minitest's `test "…" do`, RSpec's `it "…" do`, Jest's
+    /// `it("…", () => {`, `it.each(cases)("…"`. Not `describe` or `context`, which group them.
+    nonisolated(unsafe) private static let testCase = try! Regex(
+        #"^(?:test|it|specify|example|scenario|should)(?:\.each\([^)]*\))?\s*\(?\s*["'`]"#)
     nonisolated(unsafe) private static let typedSignature = try! Regex(
         #"^((?:[\w$@][\w$<>\[\],.?*&:]*\s+)+)[\w$]+\s*\("#, as: (Substring, Substring).self)
 
