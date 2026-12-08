@@ -285,20 +285,33 @@ struct AnswerBlocksTests {
 
             And that's it.
             """
-        #expect(AnswerBlocks.split(text) == [.prose("It's called here:"), .code("foo()\n  bar()"),
+        #expect(AnswerBlocks.split(text) == [.prose("It's called here:"),
+                                             .code("foo()\n  bar()", language: "swift"),
                                              .prose("And that's it.")])
     }
 
     @Test("prose alone is one block; an unclosed fence (still streaming) is code so far")
     func edges() {
         #expect(AnswerBlocks.split("Just text.") == [.prose("Just text.")])
-        #expect(AnswerBlocks.split("See:\n```rb\nx = 1") == [.prose("See:"), .code("x = 1")])
+        #expect(AnswerBlocks.split("See:\n```rb\nx = 1") == [.prose("See:"), .code("x = 1", language: "ruby")])
         #expect(AnswerBlocks.split("").isEmpty)
     }
 
     @Test("a longer fence can hold a shorter one")
     func nested() {
-        #expect(AnswerBlocks.split("````md\n```\ninner\n```\n````") == [.code("```\ninner\n```")])
+        #expect(AnswerBlocks.split("````md\n```\ninner\n```\n````")
+            == [.code("```\ninner\n```", language: "markdown")])
+    }
+
+    @Test("code keeps its fence's language, by name or by file extension; untagged code has none")
+    func languages() {
+        #expect(AnswerBlocks.split("```\nx\n```") == [.code("x", language: nil)])
+        #expect(AnswerBlocks.split("```Ruby\nx\n```") == [.code("x", language: "ruby")])
+        #expect(AnswerBlocks.split("```ts\nx\n```") == [.code("x", language: "typescript")])
+        #expect(AnswerBlocks.split("```sh\nx\n```") == [.code("x", language: "bash")])
+        #expect(AnswerBlocks.split("```shell\nx\n```") == [.code("x", language: "bash")])
+        // Anything after the first word (a title, attributes) isn't the language.
+        #expect(AnswerBlocks.split("```py title=\"a.py\"\nx\n```") == [.code("x", language: "python")])
     }
 
     @Test("headings keep their level")

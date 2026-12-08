@@ -49,6 +49,8 @@ struct ChatSidebar: View {
             .frame(maxHeight: .infinity)
         }
         .chatThemed(chatTheme)
+        // Links (files mentioned, and others) in the theme's accent.
+        .tint(chatTheme.accent)
         // Files mentioned in answers are links: they open in the diff or beside it; other
         // links open as usual.
         .environment(\.fileMentions, mentions)
@@ -119,10 +121,12 @@ private struct GuideCard: View {
                 if !brief.problem.isEmpty || !brief.approach.isEmpty {
                     VStack(alignment: .leading, spacing: ChatTextSettings.shared.paragraphSpacing * 0.4) {
                         if !brief.problem.isEmpty {
-                            FoldView(title: "The problem", body: AnswerBlocks.split(brief.problem))
+                            FoldView(title: "The problem", body: AnswerBlocks.split(brief.problem),
+                                     stripe: chatTheme.problem)
                         }
                         if !brief.approach.isEmpty {
-                            FoldView(title: "The approach", body: AnswerBlocks.split(brief.approach))
+                            FoldView(title: "The approach", body: AnswerBlocks.split(brief.approach),
+                                     stripe: chatTheme.approach)
                         }
                     }
                     .padding(.top, 6)
@@ -446,6 +450,10 @@ private struct MessageView: View {
         case .assistant:
             VStack(alignment: .leading, spacing: 6) {
                 let answer = message.answer
+                // Who's speaking, so answers are easy to find in a long thread.
+                Label("Claude", systemImage: "sparkle")
+                    .font(ChatTextSettings.shared.font(scale: 0.8, weight: .semibold))
+                    .foregroundStyle(chatTheme.accent)
                 if !answer.activity.isEmpty {
                     ActivityList(activity: answer.activity, isRunning: isRunning && answer.text.isEmpty)
                 }
@@ -556,13 +564,14 @@ struct AnswerText: View {
         case .heading(let level, let title):
             Text(Self.inline(title, mentions: mentions))
                 .font(ChatTextSettings.shared.font(scale: level == 1 ? 1.35 : level == 2 ? 1.2 : 1.05, weight: .semibold))
+                .foregroundStyle(chatTheme.accent)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .listItem(let marker, let depth, let item):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(marker)
-                    .font(ChatTextSettings.shared.font(weight: marker == "•" ? .regular : .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(ChatTextSettings.shared.font(weight: marker == "•" ? .bold : .semibold))
+                    .foregroundStyle(chatTheme.accent)
                     .frame(minWidth: 16, alignment: .trailing)
                 styled(item)
             }
@@ -572,7 +581,7 @@ struct AnswerText: View {
                 .foregroundStyle(.secondary)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.4)).frame(width: 3)
+                    RoundedRectangle(cornerRadius: 1.5).fill(chatTheme.accent.opacity(0.55)).frame(width: 3)
                 }
         case .rule:
             Divider()
@@ -602,9 +611,9 @@ struct AnswerText: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 6).fill(chatTheme.panel))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.2)))
-        case .code(let code):
+        case .code(let code, let language):
             ScrollView(.horizontal) {
-                Text(code)
+                Text(Self.highlighted(code, language: language))
                     .font(codeFont)
                     .lineSpacing(4)
                     .textSelection(.enabled)
@@ -640,7 +649,8 @@ struct AnswerText: View {
             if intent.contains(.code) {
                 var code = AttributedString("\u{202F}" + String(parsed[run.range].characters) + "\u{202F}")
                 code.font = .system(size: size * 0.88, weight: .medium, design: .monospaced)
-                code.backgroundColor = Color.secondary.opacity(0.14)
+                code.foregroundColor = chatTheme.inlineCode
+                code.backgroundColor = chatTheme.inlineCode.opacity(0.1)
                 styled += code
             } else {
                 var piece = AttributedString(parsed[run.range])
@@ -651,6 +661,36 @@ struct AnswerText: View {
             }
         }
         return linkingFiles(in: styled, mentions)
+    }
+
+    /// Code in the diff's syntax colours, when its language is one the diff knows; plain
+    /// otherwise. Token positions count UTF-16 units of their line.
+    static func highlighted(_ code: String, language: String?) -> AttributedString {
+        let lines = code.components(separatedBy: "\n")
+        let tokens = language.map { Syntax.tokenize(lines: lines, language: $0) } ?? lines.map { _ in [] }
+        var out = AttributedString()
+        for (number, line) in lines.enumerated() {
+            if number > 0 { out += AttributedString("\n") }
+            let units = Array(line.utf16)
+            // Appends units[from..<to], in `color` if given.
+            func piece(_ from: Int, _ to: Int, _ color: NSColor? = nil) {
+                guard to > from else { return }
+                var part = AttributedString(String(decoding: units[from..<to], as: UTF16.self))
+                if let color { part.foregroundColor = Color(nsColor: color) }
+                out += part
+            }
+            var at = 0
+            for token in tokens[number].sorted(by: { $0.location < $1.location }) {
+                let start = max(token.location, at)
+                let end = min(token.location + token.length, units.count)
+                guard end > start else { continue }
+                piece(at, start)
+                piece(start, end, SyntaxColors.color(for: token.kind))
+                at = end
+            }
+            piece(at, units.count)
+        }
+        return out
     }
 
     /// Puts a link on every file mentioned in the text, and points links Claude wrote to a file
@@ -684,12 +724,15 @@ struct AnswerText: View {
 private struct FoldView: View {
     let title: String
     let body_: [AnswerBlocks.Block]
+    /// A colour down the fold's left edge (and on its chevron), telling it apart from others.
+    let stripe: Color?
     @State private var open = false
     @State private var hovering = false
 
-    init(title: String, body: [AnswerBlocks.Block]) {
+    init(title: String, body: [AnswerBlocks.Block], stripe: Color? = nil) {
         self.title = title
         self.body_ = body
+        self.stripe = stripe
     }
 
     var body: some View {
@@ -701,7 +744,7 @@ private struct FoldView: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .bold))
                         .rotationEffect(.degrees(open ? 90 : 0))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(stripe ?? chatTheme.accent)
                     Text(AnswerText.inline(title))
                         .font(ChatTextSettings.shared.font(weight: .medium))
                         .fixedSize(horizontal: false, vertical: true)
@@ -721,6 +764,10 @@ private struct FoldView: View {
             }
         }
         .background(RoundedRectangle(cornerRadius: 10).fill(chatTheme.panel.opacity(hovering || open ? 1 : 0.65)))
+        .overlay(alignment: .leading) {
+            if let stripe { Rectangle().fill(stripe).frame(width: 3) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.15)))
     }
 }

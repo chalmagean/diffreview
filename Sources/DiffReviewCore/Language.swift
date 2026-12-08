@@ -25,6 +25,19 @@ public enum Language {
         "Guardfile": "ruby", "Vagrantfile": "ruby", "Package.swift": "swift",
     ]
 
+    /// Fence tags that are neither a language name nor a file extension.
+    static let byFenceAlias: [String: String] = [
+        "shell": "bash", "console": "bash", "objc": "objectivec", "c++": "cpp", "js": "javascript",
+        "golang": "go", "yml": "yaml", "md": "markdown", "rb": "ruby", "py": "python",
+    ]
+
+    /// The language a markdown fence's opening line names ("```rb title=x" → "ruby"): its first
+    /// word, as a language name or a file extension. nil when the fence names none.
+    public static func named(fenceTag tag: String) -> String? {
+        guard let word = tag.split(separator: " ").first?.lowercased(), !word.isEmpty else { return nil }
+        return byFenceAlias[word] ?? byExtension[word] ?? word
+    }
+
     /// Language name for a markdown fence, or "" if unknown.
     public static func fenceName(forPath path: String) -> String {
         let name = (path as NSString).lastPathComponent

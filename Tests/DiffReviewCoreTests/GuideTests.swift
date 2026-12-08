@@ -69,7 +69,7 @@ struct AnswerFoldTests {
     @Test("<details> inside a code block is code")
     func inCode() {
         let text = "```html\n<details>\n<summary>x</summary>\n</details>\n```"
-        #expect(AnswerBlocks.split(text) == [.code("<details>\n<summary>x</summary>\n</details>")])
+        #expect(AnswerBlocks.split(text) == [.code("<details>\n<summary>x</summary>\n</details>", language: "html")])
     }
 }
 

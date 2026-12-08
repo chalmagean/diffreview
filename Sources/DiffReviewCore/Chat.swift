@@ -239,7 +239,8 @@ public enum AnswerBlocks {
     public enum Block: Equatable, Sendable {
         /// A paragraph; its line breaks are kept.
         case prose(String)
-        case code(String)
+        /// `language` is the one its fence names (a `Language` name), for colouring it.
+        case code(String, language: String? = nil)
         case heading(level: Int, text: String)
         /// `marker` is "•" for a bullet, or the item's number ("2.").
         case listItem(marker: String, depth: Int, text: String)
@@ -340,6 +341,8 @@ public enum AnswerBlocks {
         var code: [String] = []
         // The opening fence while inside a code block: closed by a fence at least as long.
         var fence: String?
+        // The language the open fence names.
+        var language: String?
 
         func flushText() {
             if !paragraph.isEmpty {
@@ -366,7 +369,7 @@ public enum AnswerBlocks {
 
             if let open = fence {
                 if backticks >= open.count && trimmed.allSatisfy({ $0 == "`" }) {
-                    blocks.append(.code(code.joined(separator: "\n")))
+                    blocks.append(.code(code.joined(separator: "\n"), language: language))
                     code = []
                     fence = nil
                 } else {
@@ -377,6 +380,7 @@ public enum AnswerBlocks {
             if backticks >= 3 {
                 flushText()
                 fence = String(trimmed.prefix(backticks))
+                language = Language.named(fenceTag: String(trimmed.dropFirst(backticks)))
                 continue
             }
             if trimmed.isEmpty {
@@ -428,7 +432,7 @@ public enum AnswerBlocks {
             paragraph.append(trimmed)
         }
         // An unclosed fence is code still being streamed.
-        if fence != nil, !code.isEmpty { blocks.append(.code(code.joined(separator: "\n"))) }
+        if fence != nil, !code.isEmpty { blocks.append(.code(code.joined(separator: "\n"), language: language)) }
         flushText()
         return blocks
     }
