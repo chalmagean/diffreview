@@ -4,8 +4,8 @@ import Observation
 
 /// The guide: Claude explaining the changes like a senior developer to a colleague new to the
 /// codebase. Asked for once (it costs a Claude run), it first works out the branch's goal, the
-/// problem it solves; then each file the reviewer stays on gets a conversation in the chats
-/// that opens with Claude explaining that file's change in the light of the goal. Each file's
+/// problem it solves; then, for each file the reviewer asks about, a conversation in the chats
+/// opens with Claude explaining that file's change in the light of the goal. Each file's
 /// conversation forks the session that worked out the goal, so it knows the whole change.
 @MainActor
 @Observable
@@ -38,12 +38,12 @@ final class GuideStore {
     @ObservationIgnored private var result: BranchBrief?
     @ObservationIgnored private var resultError: String?
     @ObservationIgnored private var runSession: String?
-    /// The file on screen, explained once the reviewer has stayed on it a moment.
-    @ObservationIgnored private var shownPath: String?
+    /// The file on screen: the one **Explain** is for.
+    private(set) var shownPath: String?
     @ObservationIgnored private var dwell: Task<Void, Never>?
 
-    /// How long a file has to stay on screen before it's explained: scrolling past files
-    /// doesn't start a Claude run for each.
+    /// How long a file has to stay on screen before its thread is brought up: scrolling past
+    /// files doesn't flick through their threads.
     static let dwellTime: Duration = .milliseconds(1200)
 
     init(files: [FileDiff], reviewing: String, context: String?, directory: URL, gitDir: URL, chats: ChatStore) {
@@ -69,7 +69,7 @@ final class GuideStore {
         if case .ready(let brief) = state { brief } else { nil }
     }
 
-    /// Works out the branch's goal (again), then explains the file on screen.
+    /// Works out the branch's goal (again).
     func start() {
         guard state != .working else { return }
         forkError = nil
@@ -83,8 +83,15 @@ final class GuideStore {
 
     // MARK: - Following the diff
 
-    /// The reviewer scrolled to a file. Once they've stayed on it a moment (and the goal is
-    /// known), its conversation is opened, explaining it if that hasn't been done yet.
+    /// The file on screen can be explained: the goal is known and the file has no thread yet.
+    var canExplainShownFile: Bool {
+        guard isAvailable, brief != nil, let shownPath else { return false }
+        return chats.thread(for: shownPath) == nil
+    }
+
+    /// The reviewer scrolled to a file. Once they've stayed on it a moment, its thread, if it
+    /// has one, is brought up in the chats. Explaining a file costs a Claude run, so that only
+    /// happens when they ask, with `explainShownFile`.
     func fileShown(_ path: String) {
         guard path != shownPath else { return }
         shownPath = path
@@ -93,17 +100,23 @@ final class GuideStore {
         dwell = Task { [weak self] in
             try? await Task.sleep(for: Self.dwellTime)
             guard !Task.isCancelled else { return }
-            self?.follow(path)
+            self?.showThread(for: path)
         }
     }
 
-    /// Opens the file's thread in the chats, explaining the file first when it has none yet (a
-    /// thread started by a question already has its conversation going). A chat about the whole
-    /// diff the reviewer is in isn't taken away from them.
-    private func follow(_ path: String) {
-        guard isAvailable, brief != nil, let file = files.first(where: { $0.path == path }) else { return }
-        let chat = chats.thread(for: path)
-            ?? chats.open(file: path, opening: FileGuidePrompt.make(file: file), forking: session, activate: false)
+    /// Opens a thread for the file on screen that starts with Claude explaining its change.
+    func explainShownFile() {
+        guard canExplainShownFile, let shownPath,
+              let file = files.first(where: { $0.path == shownPath }) else { return }
+        let chat = chats.open(file: shownPath, opening: FileGuidePrompt.make(file: file), forking: session, activate: false)
+        chats.activeID = chat.id
+        chats.isOpen = true
+    }
+
+    /// Brings up the file's thread, when it has one. A chat about the whole diff the reviewer
+    /// is in isn't taken away from them.
+    private func showThread(for path: String) {
+        guard isAvailable, let chat = chats.thread(for: path) else { return }
         let inWholeDiffChat = chats.active.map { $0.file == nil } ?? false
         if !inWholeDiffChat { chats.activeID = chat.id }
     }
@@ -160,7 +173,6 @@ final class GuideStore {
             session = runSession
             chats.threadSource = runSession
             state = .ready(result)
-            if let shownPath { follow(shownPath) }
             return
         }
         if ending.stopped {

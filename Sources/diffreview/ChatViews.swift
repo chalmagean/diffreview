@@ -64,7 +64,6 @@ struct ChatSidebar: View {
 /// that starts the guide.
 private struct GuideCard: View {
     let guide: GuideStore
-    @State private var showsMore = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -74,12 +73,13 @@ private struct GuideCard: View {
                     Image(systemName: "graduationcap").foregroundStyle(.secondary).padding(.top, 2)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("New to this code?").font(ChatTextSettings.shared.font(weight: .semibold))
-                        Text("Claude works out why these changes were made, then explains each file as you reach it. You can ask about anything it says.")
+                        Text("Claude works out why these changes were made, then explains any file you ask it to. You can ask about anything it says.")
                             .font(ChatTextSettings.shared.font(scale: 0.9))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Button("Explain this branch", action: guide.start)
                             .controlSize(.small)
+                            .pointingHandCursor()
                     }
                 }
             case .working:
@@ -87,7 +87,7 @@ private struct GuideCard: View {
                     ProgressView().controlSize(.small)
                     Text("Working out what this branch is for…").font(ChatTextSettings.shared.font(scale: 0.95))
                     Spacer()
-                    Button("Stop", action: guide.stop).controlSize(.small)
+                    Button("Stop", action: guide.stop).controlSize(.small).pointingHandCursor()
                 }
                 if let step = guide.activity.last {
                     Text(step)
@@ -106,25 +106,43 @@ private struct GuideCard: View {
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
+                    .pointingHandCursor()
                     .help("Work out the branch’s goal again")
                 }
-                Text(LocalizedStringKey(brief.goal))
-                    .font(ChatTextSettings.shared.font(weight: .semibold))
+                Text(AnswerText.inline(brief.goal))
+                    .font(ChatTextSettings.shared.font(scale: 1.05, weight: .semibold))
+                    .lineSpacing(ChatTextSettings.shared.lineSpacing)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: ChatTextSettings.shared.preference.size * 38, alignment: .leading)
+                // The same boxed folds as in the answers, so the long text reads the same way.
                 if !brief.problem.isEmpty || !brief.approach.isEmpty {
-                    DisclosureGroup(isExpanded: $showsMore) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if !brief.problem.isEmpty { labelled("The problem", brief.problem) }
-                            if !brief.approach.isEmpty { labelled("The approach", brief.approach) }
+                    VStack(alignment: .leading, spacing: ChatTextSettings.shared.paragraphSpacing * 0.4) {
+                        if !brief.problem.isEmpty {
+                            FoldView(title: "The problem", body: AnswerBlocks.split(brief.problem))
                         }
-                        .padding(.top, 4)
-                    } label: {
-                        Text("The problem, and the approach")
-                            .font(ChatTextSettings.shared.font(scale: 0.9))
-                            .foregroundStyle(.secondary)
-                            .onTapGesture { withAnimation { showsMore.toggle() } }
+                        if !brief.approach.isEmpty {
+                            FoldView(title: "The approach", body: AnswerBlocks.split(brief.approach))
+                        }
                     }
+                    .padding(.top, 6)
+                }
+                // Explaining a file is a Claude run of its own, so it waits to be asked for.
+                if guide.canExplainShownFile, let path = guide.shownPath {
+                    HStack(spacing: 8) {
+                        Button(action: guide.explainShownFile) {
+                            Label("Explain this file", systemImage: "text.magnifyingglass")
+                        }
+                        .controlSize(.small)
+                        .pointingHandCursor()
+                        .help("Ask Claude to explain this file's change, in its own thread")
+                        Text((path as NSString).lastPathComponent)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                            .help(path)
+                    }
+                    .padding(.top, 6)
                 }
             case .failed(let error):
                 Label {
@@ -135,7 +153,7 @@ private struct GuideCard: View {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.red)
                 }
                 .font(.system(size: 11))
-                Button("Try again", action: guide.start).controlSize(.small)
+                Button("Try again", action: guide.start).controlSize(.small).pointingHandCursor()
             }
             if let error = guide.forkError {
                 Text("Couldn't fork the Claude Code session that opened this review, so the guide comes from a new session that doesn't know the code's history. claude said: \(error)")
@@ -145,19 +163,9 @@ private struct GuideCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(chatTheme.panel.opacity(0.5))
-    }
-
-    private func labelled(_ label: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label.uppercased()).font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
-            Text(LocalizedStringKey(text))
-                .font(ChatTextSettings.shared.font(scale: 0.92))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 
@@ -179,6 +187,7 @@ private struct ChatList: View {
                     Image(systemName: "sidebar.right")
                 }
                 .buttonStyle(.borderless)
+                .pointingHandCursor()
                 .help("Hide the chats (⌥⌘C)")
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
@@ -262,6 +271,7 @@ private struct ChatRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .onHover { hovering = $0 }
+        .pointingHandCursor()
     }
 }
 
@@ -304,9 +314,11 @@ private struct ChatInput: View {
                 Spacer()
                 if isRunning {
                     Button("Stop", action: onStop)
+                        .pointingHandCursor()
                 } else {
                     Button("Send", action: onSend)
                         .buttonStyle(.borderedProminent)
+                        .pointingHandCursor()
                         .disabled(isEmpty)
                 }
             }
@@ -379,6 +391,7 @@ private struct ChatHeader: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
+                .pointingHandCursor()
                 .keyboardShortcut(.cancelAction)
                 .help("Close this chat, back to all chats (esc)")
             }
@@ -417,6 +430,7 @@ private struct MessageView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .pointingHandCursor()
                     .help("Show these lines in the diff")
                 }
                 Text(message.text)
@@ -480,6 +494,7 @@ private struct ActivityList: View {
                 }
             }
             .buttonStyle(.plain)
+            .pointingHandCursor()
             if expanded {
                 ForEach(Array(activity.dropFirst().enumerated()), id: \.offset) { _, step in
                     Text(step).lineLimit(1).truncationMode(.middle).padding(.leading, 12)
@@ -697,6 +712,7 @@ private struct FoldView: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
+            .pointingHandCursor()
             if open {
                 Divider().padding(.horizontal, 14)
                 // AnyView: a fold's body is an answer of its own, and could hold folds.

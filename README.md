@@ -146,16 +146,16 @@ top of the chats:
 1. Claude first works out **what the branch is for**: the problem it solves (what was wrong,
    risky or missing before) and the approach, from the commit messages, the docs and the code.
    That takes a minute or two, and stays at the top of the chats.
-2. Then, whenever you stay on a file for a moment, **that file's conversation** opens in the
-   chats, with Claude explaining it: a few sentences on what changed there and what it does for
-   the branch's goal, then folded sections (why it's built this way, how it's better than
-   before, what's worth checking) to open when you want to go deeper. Reply to ask about
-   anything it says. Scroll to another file and its conversation takes over; a chat about
-   some lines you're in isn't taken away.
+2. Then, on a file you want explained, click **Explain this file** under the goal. **That
+   file's conversation** opens in the chats, with Claude explaining it: a few sentences on what
+   changed there and what it does for the branch's goal, then folded sections (why it's built
+   this way, how it's better than before, what's worth checking) to open when you want to go
+   deeper. Reply to ask about anything it says. Stay on another file that has a conversation
+   and its conversation takes over; a chat about the whole diff you're in isn't taken away.
 
 Every file's conversation continues from the session that worked out the goal, so Claude
-already knows the whole change. Files you scroll past without stopping aren't explained, so
-only the files you read cost a Claude run.
+already knows the whole change. Each explanation is a Claude run, so only the files you ask
+about are explained.
 
 The goal runs like a chat (`claude -p`, read-only, forking the session that opened the review
 when there is one). It's saved in `.git/diffreview/brief.json` and used again when the same

@@ -210,7 +210,7 @@ final class ReviewStore {
     @ObservationIgnored let chats: ChatStore
     /// The repository's files, which open in VS Code.
     @ObservationIgnored let repository: RepositoryFiles
-    /// Claude explaining each file as the reviewer reaches it, in the chats.
+    /// Claude explaining the branch, and each file the reviewer asks about, in the chats.
     @ObservationIgnored let guide: GuideStore
     /// The Claude account chats run as, in the status bar.
     @ObservationIgnored let account: AccountStore

@@ -97,6 +97,7 @@ struct TopBar: View {
                 } label: {
                     Label(count == 0 ? "Chats" : "Chats (\(count))", systemImage: "bubble.left.and.bubble.right")
                 }
+                .pointingHandCursor()
                 .help(store.chats.isOpen ? "Hide the chats (⌥⌘C)" : "Show the chats, to ask Claude about the diff (⌥⌘C)")
                 .keyboardShortcut("c", modifiers: [.command, .option])
             }
@@ -105,17 +106,21 @@ struct TopBar: View {
             } label: {
                 Image(systemName: store.hasAnyFoldedCode ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
             }
+            .pointingHandCursor()
             .help(store.hasAnyFoldedCode ? "Unfold all code (⌥⌘[)" : "Fold all methods in every file (⌥⌘[)")
             .accessibilityLabel(store.hasAnyFoldedCode ? "Unfold all code" : "Fold all methods")
             .keyboardShortcut("[", modifiers: [.command, .option])
             Button("Expand all") { store.setAllCollapsed(false) }
+                .pointingHandCursor()
             Button("Collapse all") { store.setAllCollapsed(true) }
+                .pointingHandCursor()
             Button {
                 showFinish = true
             } label: {
                 Text(store.draft.comments.isEmpty ? "Finish review" : "Finish review (\(store.draft.comments.count))")
             }
             .buttonStyle(.borderedProminent)
+            .pointingHandCursor()
             .keyboardShortcut(.return, modifiers: [.command, .shift])
             .popover(isPresented: $showFinish, arrowEdge: .bottom) {
                 FinishReviewView(store: store, isPresented: $showFinish)
@@ -146,15 +151,17 @@ struct FinishReviewView: View {
                 HStack {
                     Text("\(stale) restored comment\(stale == 1 ? " is" : "s are") on files no longer in this diff.")
                         .font(.caption).foregroundStyle(.orange)
-                    Button("Discard them") { store.discardStaleComments() }.controlSize(.small)
+                    Button("Discard them") { store.discardStaleComments() }.controlSize(.small).pointingHandCursor()
                 }
             }
             HStack {
                 Spacer()
                 Button("Cancel") { isPresented = false }
+                    .pointingHandCursor()
                     .keyboardShortcut(.cancelAction)
                 Button("Submit review") { store.submit() }
                     .buttonStyle(.borderedProminent)
+                    .pointingHandCursor()
                     .keyboardShortcut(.return, modifiers: .command)
             }
         }
@@ -194,6 +201,7 @@ struct FilterField: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .pointingHandCursor()
             }
         }
         .padding(.horizontal, 7).padding(.vertical, 5)
@@ -265,6 +273,7 @@ struct FileHeader: View {
                     .frame(width: 14)
             }
             .buttonStyle(.plain)
+            .pointingHandCursor()
             StatusBadge(file: file.diff)
             Text(file.diff.displayPath)
                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
@@ -290,6 +299,7 @@ struct FileHeader: View {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
             }
             .controlSize(.small)
+            .pointingHandCursor()
             .disabled(file.diff.newPath == nil)
             .help(file.diff.newPath == nil ? "Deleted: there's no file to open"
                                            : "Open in VS Code, in the project's window (⌘-click the name)")
@@ -303,6 +313,7 @@ struct FileHeader: View {
                 Label("Comment on file", systemImage: "text.bubble")
             }
             .controlSize(.small)
+            .pointingHandCursor()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
@@ -312,6 +323,7 @@ struct FileHeader: View {
         .overlay(alignment: .top) { Divider() }
         .contentShape(Rectangle())
         .onTapGesture { store.toggleCollapsed(file.id) }
+        .pointingHandCursor()
     }
 
     /// Opens the file in VS Code at its first change. A deleted file has nothing to open.
@@ -335,6 +347,7 @@ struct FoldMethodsButton: View {
             Image(systemName: unfolds ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
         }
         .controlSize(.small)
+        .pointingHandCursor()
         .disabled(!enabled)
         .help(unfolds ? "Unfold all" : enabled ? "Fold all methods" : "No methods to fold")
         .accessibilityLabel(unfolds ? "Unfold all" : "Fold all methods")
@@ -362,6 +375,7 @@ struct ViewModeSwitch: View {
         .labelsHidden()
         .controlSize(.small)
         .fixedSize()
+        .pointingHandCursor()
         .disabled(!enabled)
         .help(enabled ? "Show the diff or the whole file" : "There's no new version of this file to show")
     }
@@ -571,6 +585,7 @@ struct LineRow<Code: View>: View {
             .foregroundStyle(.secondary)
             .contentShape(Rectangle())
             .onTapGesture { onClick(NSEvent.modifierFlags.contains(.shift)) }
+            .pointingHandCursor()
             foldButton
             Text(marker)
                 .frame(width: markerWidth)
@@ -614,6 +629,7 @@ extension LineRow {
         .foregroundStyle(.secondary)
         .frame(width: foldColumnWidth)
         .opacity(visible ? 1 : 0)
+        .pointingHandCursor()
         .disabled(fold == .none)
         .help(fold == .open ? "Fold" : "Unfold")
     }
@@ -633,6 +649,7 @@ struct FoldedLinesTag: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
+        .pointingHandCursor()
         .padding(.trailing, 8)
         .padding(.top, rowPadding)
         .help("Unfold")
@@ -674,6 +691,7 @@ struct AddCommentButton: View {
         .onHover { inside in
             withAnimation(.easeOut(duration: 0.1)) { hovering = inside }
         }
+        .pointingHandCursor()
         .help("Add a comment on this line (shift-click to extend)")
     }
 }
@@ -719,15 +737,18 @@ struct ComposerView: View {
                 Spacer()
                 let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 Button("Cancel", action: onCancel)
+                    .pointingHandCursor()
                 if let onAsk {
                     Button(action: onAsk) {
                         Label("Ask Claude", systemImage: "bubble.left.and.text.bubble.right")
                     }
+                    .pointingHandCursor()
                     .disabled(isEmpty)
                     .help("Ask this as a question in a new chat, instead of adding it as a comment")
                 }
                 Button(submitLabel, action: onSubmit)
                     .buttonStyle(.borderedProminent)
+                    .pointingHandCursor()
                     .disabled(isEmpty)
             }
         }
@@ -761,9 +782,11 @@ struct CommentView: View {
                     if outdated { Tag(text: "outdated") }
                     Spacer()
                     Button("Edit") { store.beginEdit(comment) }
-                    .buttonStyle(.link)
+                        .buttonStyle(.link)
+                        .pointingHandCursor()
                     Button("Delete", role: .destructive) { store.delete(comment.id) }
                         .buttonStyle(.link)
+                        .pointingHandCursor()
                         .foregroundStyle(.red)
                 }
                 .font(.caption)

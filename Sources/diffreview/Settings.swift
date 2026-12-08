@@ -211,6 +211,7 @@ private struct RestoreDefaultsRow: View {
         HStack {
             Spacer()
             Button("Restore Defaults", action: restore)
+                .pointingHandCursor()
                 .disabled(isDefault)
         }
         .padding(.top, 6)

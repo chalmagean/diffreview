@@ -57,11 +57,14 @@ public enum BriefPrompt {
 
             Answer with:
             - goal: what the branch sets out to achieve, in one plain sentence.
-            - problem: what was wrong, risky or missing before, in one to three sentences.
-            - approach: how the changes go about it, in broad strokes, in one to three sentences.
+            - problem: what was wrong, risky or missing before, as a markdown list ("- ") of \
+            two to four short items, one problem each, one sentence each.
+            - approach: how the changes go about it, in broad strokes, as a markdown list \
+            ("- ") of two to five short items, one main change each, one sentence each, naming \
+            the files that make it in `code`.
 
             Write for someone who doesn't know this codebase's names yet: plain words, markdown \
-            for `code` names only.
+            for lists and `code` names only.
             """
         return prompt
     }
@@ -86,7 +89,7 @@ public enum BriefCommand {
     }()
 }
 
-/// The opening of a file's conversation: what's sent, as the reviewer reaches the file, to a
+/// The opening of a file's conversation: what's sent, when the reviewer asks for the file, to a
 /// fork of the session that worked out the branch's goal.
 public enum FileGuidePrompt {
     /// Diff lines put in the message; past this, Claude is told to read the rest.

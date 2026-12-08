@@ -21,6 +21,7 @@ struct StatusBar: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
+                .pointingHandCursor()
                 .disabled(account.isChecking)
                 .help("Check the Claude account again")
             }
@@ -82,6 +83,7 @@ private struct AccountSummary: View {
                 Text("Copy sign-in command")
             }
             .buttonStyle(.link)
+            .pointingHandCursor()
             .help(command)
         }
     }
